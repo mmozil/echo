@@ -2,7 +2,7 @@
 
 ## Resumo
 
-Echo é um leitor de documentos com voz AI. Upload de PDFs → extração de texto → TTS com Microsoft Edge (pt-BR-AntonioNeural). Speechify pessoal, gratuito.
+Echo é um leitor de documentos com voz AI. Entra **qualquer formato** (PDF, EPUB, Word, TXT/Markdown, página salva, texto colado, link, **foto de página com OCR**) → tudo vira PDF → extração de texto → TTS com Microsoft Edge. Speechify pessoal, gratuito. Desde 21/12/2026 também: velocidade até 4×, vozes em 6 idiomas, marcadores com nota, timer para dormir e IA (resumo, perguntar ao livro, quiz, podcast). Ver **«Entrada de qualquer formato»** e **«IA»** abaixo.
 
 **URLs:**
 - Web: https://echo.hovio.com.br
@@ -49,9 +49,12 @@ Echo/
 ├── docker-compose.yml   # Container + volume + Traefik labels
 ├── Dockerfile           # Python 3.13-slim, porta 8095
 ├── src/
-│   ├── database.py      # SQLite (users, sessions, documents, chunks, progress)
-│   ├── pdf_parser.py    # PyMuPDF — extração, chunking, cover, pages, TOC, words
-│   └── tts_service.py   # Edge TTS (cache MP3, word boundaries, trecho em pedaços paralelos) + Kokoro
+│   ├── database.py      # SQLite (users, sessions, documents, chunks, progress, marcadores, ia_resultados)
+│   ├── importar.py      # Entrada de qualquer formato → PDF (Word, EPUB, texto, web, nuvem, fotos+OCR)
+│   ├── ia.py            # IA pelo SDK da Anthropic (resumo, perguntar, quiz, podcast)
+│   ├── pdf_parser.py    # PyMuPDF — extração, chunking (corta nos títulos do sumário), cover, pages, TOC, words
+│   └── tts_service.py   # Edge TTS (cache MP3, word boundaries, trecho em pedaços paralelos) + Kokoro + vozes de 6 idiomas
+├── scripts/conferir_ocr.py  # Roda no BUILD: sem OCR lendo, a imagem não sobe
 ├── static/
 │   ├── index.html       # App (biblioteca + reader + player + settings)
 │   ├── login.html       # Login (token-based)
@@ -59,7 +62,8 @@ Echo/
 │   └── landing.html     # Landing page
 └── data/                # Volume persistente (/app/data)
     ├── echo.db          # SQLite (WAL mode)
-    ├── uploads/         # PDFs originais
+    ├── uploads/         # PDFs (o original, ou o PDF que o Echo gerou na entrada)
+    │   └── entrada/{id}/ # O que chegou, até virar PDF (meta.json + 0000.bin…) — some no fim
     ├── audio/           # MP3 cache + .json word boundaries
     ├── covers/          # PNG da capa (primeira página, 400px)
     └── pages/{doc_id}/  # PNGs renderizados por página (800px)
@@ -305,6 +309,54 @@ livro (páginas 4 e 5), que serve de conferência independente.
   morta. Hoje o item aceso segue a leitura e a lista rola sozinha, mas **recua
   por 5s quando a mão está nela**.
 
+### Entrada de qualquer formato (21/12/2026)
+
+`POST /api/documents` (arquivo ou várias fotos), `/link` e `/texto` respondem **na hora** com
+`status=processando`; o trabalho roda em segundo plano (`_processar` em `main.py`) e o estado fica
+no documento: `processando` · `acrescentando` · `pronto` · `erro` (+ `status_detalhe` em frase,
+`progresso_atual/total`). Reinício do container **retoma** o que estava no meio
+(`list_documents_processing` no startup). Erro vira cartão com «Tentar de novo».
+
+- **Tudo vira PDF na entrada** (`src/importar.py`) e segue o caminho de sempre. Word/EPUB/texto/web
+  são **diagramados** em A5 (`diagramar_html`, PDF com `creator="Echo"` e sumário tirado dos títulos
+  reais — por isso o `get_toc` confia no outline desses PDFs mesmo com muitos títulos por página).
+- **Foto de página = OCR** com o Tesseract que vem DENTRO do PyMuPDF; a imagem só precisa do idioma
+  (`tesseract-ocr-por`, link fixo em `/usr/local/share/tessdata`). Um OCR por vez
+  (`asyncio.Semaphore(1)`, `OMP_THREAD_LIMIT=1`): o servidor é compartilhado. A imagem do OCR é
+  **trocada pelo JPEG original** — sem isso cada página vira 5–10 MB. Medido em produção: 0,3 s/página.
+  🚨 Na máquina local não há o idioma: o teste de OCR é **pulado**, e quem cobre é o build.
+- **Fotos novas entram no FIM** de um livro já aberto (`POST /api/documents/{id}/paginas`, botão da
+  câmera no leitor): os trechos novos numeram depois dos antigos e o resumo da IA é apagado.
+- **Links:** Google Drive/Docs, OneDrive e Dropbox viram link de download (`link_direto`); planilha e
+  pasta são recusadas com frase. **SSRF barrado** (`_garantir_publico`: IP privado/loopback/link-local
+  em qualquer salto de redirecionamento). Página da web passa pelo `trafilatura` (menos de 200
+  caracteres de texto = recusa com «use Colar texto»).
+- 🚨 **`GET /api/documents` sem parâmetro esconde o que não está pronto** — o app do iPhone antigo
+  abriria um livro sem trechos. A web pede `?estado=todos`. **O app novo tem de pedir também.**
+- 🚨 **Cada capítulo começa um trecho** (`chunk_pages(..., titulos=sumario)`): o extrator junta a
+  página num bloco só, então o corte é feito procurando o **título no texto**. Sem isso dois capítulos
+  curtos dividiam o trecho e o player dizia «Capítulo 2» lendo o 1. Sem sumário os trechos saem
+  **idênticos** aos de antes (conferido em 5 PDFs reais, 96 páginas).
+- Velocidade 0,5×–4× · timer para dormir (minutos ou fim do capítulo — o capítulo vem do **trecho**,
+  `capituloDoTrecho`, não da página) · marcadores com nota (`/api/documents/{id}/marcadores`, `/api/marcadores`).
+- **Vozes:** `GET /api/voices?language=todas` traz pt-BR + en-US/en-GB/es-ES/es-MX/fr/de/it (15
+  testadas; **AndrewNeural fica de fora**, deu `NoAudioReceived` duas vezes). A Dora só aparece se o
+  Kokoro responder (`kokoro_disponivel`, cache 60 s) — senão cai na voz padrão.
+
+### IA (21/12/2026) — desligada até ter chave
+
+`src/ia.py`, **SDK oficial da Anthropic** (não OpenRouter). Liga com `ECHO_IA_CHAVE` ou
+`ANTHROPIC_API_KEY` no Coolify; sem chave, as rotas respondem **503 com frase** e a aba IA diz
+«ainda não está ligada». Modelo `ECHO_IA_MODELO` (padrão `claude-opus-5-5`; trocar para
+`claude-haiku-5-5` é decisão do dono, por custo). Fallback do servidor para recusa ligado
+(`server-side-fallback-2026-07-01` + `fallbacks="default"`).
+- O livro vai no bloco de sistema com **cache** → perguntas seguidas no mesmo livro saem baratas.
+- **Nunca corta o livro**: acima de 2,4 M caracteres recusa e pede um capítulo (escopo `paginas:A-B`).
+- Resumo/quiz/podcast ficam guardados em `ia_resultados` (refazer só com `refazer=true`). Podcast =
+  roteiro de dois apresentadores (Francisca e Antônio) gravado pelo Edge TTS.
+- Custo estimado (não medido): Opus 5.5 a US$ 4/M de entrada → resumo de um livro de ~150 mil
+  palavras ≈ US$ 0,60.
+
 ### Tocar com a tela apagada (09/2026)
 
 Quatro causas independentes do mesmo sintoma ("saí da tela e parou de falar"):
@@ -331,7 +383,8 @@ Quatro causas independentes do mesmo sintoma ("saí da tela e parou de falar"):
 - **Porta:** 8095
 - **Volume:** Docker named volume `iws04g0kow8w44o40ocsw4s0_echo-data` → `/app/data`
 - **Rede:** `coolify` (Traefik roteia via labels no docker-compose.yml)
-- **Env vars:** nenhuma obrigatória (Edge TTS é grátis)
+- **Env vars:** nenhuma obrigatória (Edge TTS é grátis). Opcionais: `ECHO_IA_CHAVE` (ou `ANTHROPIC_API_KEY`) liga a IA; `ECHO_IA_MODELO`.
+- **Build:** roda `scripts/conferir_ocr.py` — se o OCR não ler a página de teste, o build falha e o container antigo segue no ar.
 - **Deploy:** 🚨 **push NÃO publica.** A aplicação no Coolify é de repositório
   público (`source_id = 0`), sem webhook — medido em 22/10/2026: o último deploy
   era de **23/09** e 9 commits do mobile nunca tinham subido. Publicar = push +
@@ -355,8 +408,20 @@ Quatro causas independentes do mesmo sintoma ("saí da tela e parou de falar"):
 | POST | `/api/auth/logout` | Bearer | Destroi sessão |
 | GET | `/api/auth/cadastro-status` | - | Diz se o cadastro está aberto/convite/fechado |
 | POST | `/api/auth/session-cookie` | Bearer | Reemite o cookie de sessão (mídia) |
-| POST | `/api/documents` | dono | Upload PDF (multipart) |
-| GET | `/api/documents` | dono | Listar biblioteca (só a do usuário) |
+| POST | `/api/documents` | dono | Upload de arquivo (`file`) ou várias fotos (`files`) + `titulo` — responde `processando` |
+| POST | `/api/documents/link` | dono | `{url, titulo}` — página da web ou arquivo de nuvem |
+| POST | `/api/documents/texto` | dono | `{texto, titulo}` — texto colado |
+| POST | `/api/documents/{id}/paginas` | dono | Fotos/PDF no FIM do livro (409 se processando) |
+| PUT | `/api/documents/{id}` | dono | Renomear |
+| POST | `/api/documents/{id}/tentar-de-novo` | dono | Refaz um documento com erro |
+| GET | `/api/documents` | dono | Biblioteca — só os prontos; `?estado=todos` traz os em preparo e com erro |
+| GET/POST | `/api/documents/{id}/marcadores` | dono | Marcadores do livro / marcar `{chunk_index, nota}` |
+| GET | `/api/marcadores` | Bearer | Todos os marcadores da conta |
+| PUT/DELETE | `/api/marcadores/{id}` | dono | Editar nota / apagar |
+| GET | `/api/ia/status` | Bearer | `{ligada, modelo}` |
+| GET/POST | `/api/documents/{id}/ia/{resumo\|quiz\|podcast}` | dono | Resultado guardado / gerar `{escopo, refazer}` |
+| POST | `/api/documents/{id}/ia/perguntar` | dono | `{pergunta, escopo, historico}` |
+| GET | `/api/documents/{id}/ia/podcast.mp3?escopo=` | dono | Áudio do podcast |
 | GET | `/api/documents/{id}` | dono | Detalhes + chunks |
 | DELETE | `/api/documents/{id}` | dono | Remover (limpa files) |
 | GET | `/api/documents/{id}/pdf` | dono | Serve PDF original |
@@ -368,7 +433,7 @@ Quatro causas independentes do mesmo sintoma ("saí da tela e parou de falar"):
 | GET | `/api/documents/{id}/pages/{p}/words` | dono | Posições das palavras |
 | GET | `/api/covers/{id}.png` | dono | Capa do documento |
 | PUT | `/api/documents/{id}/progress` | dono | Salvar progresso (por usuário) |
-| GET | `/api/voices` | Bearer/cookie | As 3 vozes pt-BR + a escolhida na conta |
+| GET | `/api/voices` | Bearer/cookie | Vozes pt-BR (`?language=todas` = 6 idiomas) + a escolhida na conta |
 | PUT | `/api/voices/selected` | Bearer/cookie | Troca a voz da conta |
 | GET | `/api/health` | - | Health check |
 | POST | `/api/admin` | `ECHO_ADMIN_KEY` | Debug/manutenção (desligado sem a env) |
