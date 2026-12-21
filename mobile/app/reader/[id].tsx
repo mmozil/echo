@@ -146,6 +146,11 @@ export default function Reader() {
   const posMs = progress.position * 1000;
 
   const soundChunkIdxRef = useRef(-1); // qual chunk está atualmente carregado
+  // Carga em voo e a última concluída: trocar a voz DURANTE uma carga tem de
+  // herdar o alvo dela (trecho, ponto e se toca) — `posMs` vale 0 enquanto o
+  // AVPlayer carrega, e `isLoadingAudio` não diz se a carga era para tocar.
+  const cargaEmVooRef = useRef<{ idx: number; ms: number; tocar: boolean } | null>(null);
+  const ultimaCargaRef = useRef<{ idx: number; ms: number; tocar: boolean } | null>(null);
   const flatRef = useRef<FlatList<number>>(null);
   const chunkDur = useRef<Record<number, number>>({});
   const userScrollingRef = useRef(false);
@@ -233,17 +238,20 @@ export default function Reader() {
           words = await getPageWords(docId, p);
           setPageWords(prev => ({ ...prev, [p]: words }));
         }
-        // 2) Mapa de timing (se ainda não tem)
+        // 2) Mapa de timing (se ainda não tem) — na voz que VAI tocar
         if (pageTimings[p]) return;
         const pageChunks = data.chunks.filter(c => c.page === p);
         if (!pageChunks.length) return;
-        const audios = await Promise.all(
-          pageChunks.map(c => getChunkAudio(docId, c.index).catch(() => null))
-        );
+        const voz = voiceRef.current;
+        const marcas = await Promise.all(pageChunks.map(async c => {
+          const local = await trechoLocal(docId, c.index, voz).catch(() => null);
+          if (local) return local.marcas;
+          return (await getChunkAudio(docId, c.index, voz).catch(() => null))?.boundaries ?? null;
+        }));
         const valid = pageChunks
-          .map((c, i) => audios[i] ? { index: c.index, boundaries: audios[i]!.boundaries } : null)
+          .map((c, i) => marcas[i] ? { index: c.index, boundaries: marcas[i]! } : null)
           .filter((x): x is { index: number; boundaries: Boundary[] } => !!x);
-        if (!valid.length) return;
+        if (!valid.length || voz !== voiceRef.current) return;   // trocaram a voz no meio
         const map = buildWordTimingMap(words, valid);
         setPageTimings(prev => ({ ...prev, [p]: map }));
       } catch (e) {
@@ -298,6 +306,7 @@ export default function Reader() {
 
     const seq = ++playSeqRef.current;
     setIsLoadingAudio(true);
+    cargaEmVooRef.current = { idx, ms: seekToMs, tocar };
     try {
       if (vozPronta.current) {
         await Promise.race([vozPronta.current, new Promise((ok) => setTimeout(ok, 1500))]);
@@ -328,18 +337,19 @@ export default function Reader() {
 
       if (seq !== playSeqRef.current) return;
       soundChunkIdxRef.current = idx;
+      ultimaCargaRef.current = { idx, ms: seekToMs, tocar };
       setChunkIdx(idx);
       saveProgress(docId, idx, seekToMs).catch(() => {});
     } catch (e: any) {
       if (!tocar) {
-        if (seq === playSeqRef.current) { await limparPlayer(); retomarMsRef.current = seekToMs; }
+        if (seq === playSeqRef.current) { retomarMsRef.current = seekToMs; await limparPlayer(); }
         return;
       }
       Alert.alert('Não consegui tocar', semResposta(e)
         ? 'Sem conexão, e este trecho não está baixado no iPhone.'
         : fraseDoErro(e, 'O áudio deste trecho não carregou. Tente de novo.'));
     } finally {
-      if (seq === playSeqRef.current) setIsLoadingAudio(false);
+      if (seq === playSeqRef.current) { setIsLoadingAudio(false); cargaEmVooRef.current = null; }
     }
   }, [data, docId, speed, toc, capituloDe]);
 
@@ -459,7 +469,7 @@ export default function Reader() {
         timingMap = buildWordTimingMap(words, valid);
         // Mapa vazio (sem rede, nada baixado) não se guarda: a página voltaria
         // a só «tocar do começo» pelo resto da sessão.
-        if (valid.length) setPageTimings(prev => ({ ...prev, [page]: timingMap! }));
+        if (valid.length && voz === voiceRef.current) setPageTimings(prev => ({ ...prev, [page]: timingMap! }));
       }
 
       const wordIdx = findNearestWord(words, clamp(relX, 0, 1), clamp(relY, 0, 1));
@@ -830,9 +840,15 @@ export default function Reader() {
           voice={voice}
           voices={voices}
           onVoiceChange={async (v) => {
+            // A mesma voz não recarrega nada (e uma falha de rede esvaziaria
+            // um player que estava bom).
+            if (v === voiceRef.current) return;
             voiceRef.current = v;
             setVoiceLabel(v);
             saveVoice(v).catch(() => {});
+            // O mapa palavra → ponto é POR VOZ: cada voz tem seu ritmo, e o
+            // mapa velho mandava o toque na palavra segundos para o lado.
+            setPageTimings({});
             // O trecho carregado é da voz antiga: sem zerar isto, o caminho
             // rápido do playChunk faria só um seek e continuaria na voz velha.
             // 🚨 Pausado continua pausado, MAS a faixa já troca: deixar a voz
@@ -840,14 +856,24 @@ export default function Reader() {
             //    nela, e no fim do trecho a leitura parava (nextIdx = 0).
             //    Carregando (trecho começando) conta como tocando.
             if (tocandoAvulso()) { soundChunkIdxRef.current = -1; return; }
+            // 🚨 Duas trocas seguidas: a 2ª chega com a 1ª ainda carregando.
+            //    Herda o alvo dela — ler `posMs` (0 na carga) e «carregando =
+            //    tocando» fazia um livro PAUSADO tocar do início do trecho.
+            const voo = cargaEmVooRef.current;
             const st = playbackState.state;
-            const tocava = isPlaying || isLoadingAudio || st === State.Loading || st === State.Buffering;
-            const tinha = soundChunkIdxRef.current >= 0;
-            const ms = tinha ? posMs : (retomarMsRef.current ?? 0);
+            const carregandoNoPlayer = st === State.Loading || st === State.Buffering;
+            const tocava = voo ? voo.tocar
+              : isPlaying || (carregandoNoPlayer && await TrackPlayer.getPlayWhenReady().catch(() => false));
+            const idx = voo ? voo.idx : chunkIdx;
+            const tinha = !!voo || soundChunkIdxRef.current >= 0;
+            const ult = ultimaCargaRef.current;
+            const ms = voo ? voo.ms
+              : st === State.Loading && ult && ult.idx === idx ? ult.ms   // seek ainda pendente
+              : tinha ? posMs : (retomarMsRef.current ?? 0);
             soundChunkIdxRef.current = -1;
             retomarMsRef.current = null;
-            if (tocava) await playChunk(chunkIdx, ms);
-            else if (tinha) await playChunk(chunkIdx, ms, false);
+            if (tocava) await playChunk(idx, ms);
+            else if (tinha) await playChunk(idx, ms, false);
             else retomarMsRef.current = ms;
           }}
         />

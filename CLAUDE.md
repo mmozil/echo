@@ -41,7 +41,7 @@ App nativo React Native + Expo SDK 54, mesmo backend. Compartilha login/progress
 - **PDF rendering:** PNG do servidor (`/api/documents/{id}/pages/{p}.png`) — sem PDF.js no mobile, mesma estratégia do fallback web
 - **Sync:** progresso salva em cada chunk transition; web detecta no foco da aba via `GET /api/documents/{id}`
 
-### O app com tudo da web (21/12/2026 — versão 0.2.0, build 13)
+### O app com tudo da web (21/12/2026 — versão 0.2.0, build 14)
 
 O que a web ganhou em 21/12 chegou ao app, com as mesmas rotas do servidor (nenhuma rota nova):
 
@@ -73,7 +73,11 @@ O que a web ganhou em 21/12 chegou ao app, com as mesmas rotas do servidor (nenh
   - **cancelar o download** agora vale entre as tentativas, 4xx não se repete (um 401 mandava ao login a cada tentativa) e apagar no meio termina calado (`cancelarDownload(true)`), sem recriar o manifesto em memória;
   - 🚨 **`saveProgress` mandava posição fracionada** (1219.311) e o servidor devolvia 422, engolido pelo `.catch` — o progresso não salvava ao trocar de voz. **Já existia na main.** Hoje arredonda na origem;
   - toque na palavra usa as marcas da voz que vai tocar (do aparelho se baixado) e não guarda mapa vazio.
-- **Testes na web que provam essas correções** (todos com controle negativo — o código antigo FALHA neles): podcast sai e volta (9/9), voz trocada pausada (8/8), histórico do Perguntar (16/16). 🚨 No navegador o player **não põe `<audio>` na página**: medir «está tocando» pela posição que anda, nunca por `audio.paused`. 🚨 Com «Tocando agora» aberto, o ícone de play da barra pequena continua «visível» para o Playwright, mas coberto — clicar no **último**.
+- **O build 13 também ficou retido** (terceira rodada, revisão sem bloqueio mas com dois defeitos baratos) — corrigido no 14:
+  - 🚨 **duas trocas de voz seguidas com o livro PAUSADO davam play do início do trecho**: a 2ª chegava com a 1ª carregando, lia `isLoadingAudio` como «tocando» e `posMs` (0 durante a carga). Hoje a 2ª **herda o alvo da carga em voo** (`cargaEmVooRef`: trecho, ponto e se toca); sem carga em voo, «carregando no player» só conta como tocando se `getPlayWhenReady()`; e escolher a mesma voz não faz nada;
+  - 🚨 **o mapa palavra → ponto é por VOZ** e não era limpo na troca (a pré-carga ainda pedia sem voz): tocar numa palavra depois de trocar a voz caía segundos ao lado. Hoje a troca limpa `pageTimings`, a pré-carga usa a voz atual (e o aparelho, se baixado) e descarta o resultado se a voz mudou no meio;
+  - download: cancelar durante a última tentativa diz «Parado em…», 408/429 tentam de novo, e apagar o livro só para o download **depois** que o servidor apagou.
+- **Testes na web que provam essas correções** (todos com controle negativo — o código antigo FALHA neles): podcast sai e volta (9/9), voz trocada pausada (8/8), troca dupla + toque na palavra (9/9, com a 1ª voz atrasada 3,5 s de propósito), histórico do Perguntar (16/16). 🚨 Trecho de teste curto (5 s) **termina sozinho** — «está pausado» se prova pela posição IGUAL à de antes, não só pelo ícone; e zerar o progresso antes de cada rodada (a retomada cai perto do fim). 🚨 No navegador o player **não põe `<audio>` na página**: medir «está tocando» pela posição que anda, nunca por `audio.paused`. 🚨 Com «Tocando agora» aberto, o ícone de play da barra pequena continua «visível» para o Playwright, mas coberto — clicar no **último**.
 - 🚨 **`validar_fluxo.py` mentia**: o limpador de comentários por regex lia `'*/*'` (o tipo do seletor de arquivo) como início de bloco e apagava código até o próximo `*/` — o mapa saía sem as navegações da biblioteca. Hoje é um leitor de caracteres que respeita aspas.
 
 ## Arquitetura

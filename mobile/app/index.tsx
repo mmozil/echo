@@ -140,10 +140,11 @@ export default function Biblioteca() {
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Apagar', style: 'destructive', onPress: async () => {
         try {
-          // Baixando este livro? Para antes: senão o download segue gravando
-          // numa pasta que acabou de ser apagada.
-          if (baixandoAgora() === d.id) cancelarDownload(true);
           await apagarDocumento(d.id);
+          // Baixando este livro? Para ANTES de apagar a pasta (senão o download
+          // segue gravando nela) — mas só depois que o servidor apagou: se ele
+          // recusar, o livro continua e o download não pode ter morrido calado.
+          if (baixandoAgora() === d.id) cancelarDownload(true);
           await apagarBaixado(d.id).catch(() => {});
         } catch (e) { Alert.alert('Não apaguei', fraseDoErro(e)); }
         qc.invalidateQueries({ queryKey: ['documents'] });

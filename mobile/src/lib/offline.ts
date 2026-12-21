@@ -145,12 +145,14 @@ async function baixarTrecho(docId: string, idx: number, voz: string, m: Manifest
       return true;
     } catch (e: any) {
       erro = e;
-      // 4xx não muda tentando de novo (e um 401 mandaria ao login a cada tentativa).
+      // 4xx não muda tentando de novo (e um 401 mandaria ao login a cada tentativa)
+      // — menos 408 (prazo) e 429 (excesso de pedidos), que passam esperando.
       const st = e?.response?.status ?? e?.status;
-      if (st >= 400 && st < 500) break;
+      if (st >= 400 && st < 500 && st !== 408 && st !== 429) break;
       if (t < TENTATIVAS) await new Promise(ok => setTimeout(ok, 1500 * t));
     }
   }
+  if (estado.cancelar) return false;   // pararam enquanto a última tentativa falhava
   throw erro;
 }
 
