@@ -11,77 +11,227 @@
 //    3,4:1 sobre branco e reprova no contraste de texto (4,5:1). Usamos o cinza
 //    de CONTRASTE AUMENTADO da propria Apple (#6C6C70 = 5,0:1). Continua sendo
 //    um cinza do iOS; so' e' o que ela mostra para quem pede mais contraste.
-import { useColorScheme } from 'react-native';
+import { useTemaAtivo, type Tema } from './aparencia';
 
+// 🚨 21/12/2026 — TRÊS temas (Vidro, Papel, Noite), escolhidos na Conta. Cada
+//    paleta tem os MESMOS nomes, então toda tela que lê `useTema()` troca de
+//    roupa sem saber qual tema é. O que muda além da cor (acento, serifa, estilo
+//    de capa, realce da frase) vem de `useVisual()`.
+
+// ── VIDRO (padrão): claro, lilás, controles de vidro sobre cor viva ────────
 export const colors = {
-  // ── Nomes da Apple ───────────────────────────────────────────────────
-  fundo: '#F2F2F7',            // systemGroupedBackground — o chao das telas
-  fundoSimples: '#FFFFFF',     // systemBackground — leitura, folhas simples
-  celula: '#FFFFFF',           // secondarySystemGroupedBackground — cartoes e listas
-  celula2: '#F2F2F7',          // tertiarySystemGroupedBackground — dentro do cartao
-  rotulo: '#000000',           // label
-  rotulo2: '#6C6C70',          // secondaryLabel (contraste aumentado, 5,0:1)
-  rotulo3: '#8E8E93',          // systemGray — SO' glifo, placeholder e legenda pequena
-  seta: '#C4C4C7',             // tertiaryLabel — o «>» das linhas
-  separador: '#C6C6C8',        // opaqueSeparator
-  preench: 'rgba(118,118,128,0.12)',  // tertiarySystemFill — campo, trilho, osso
-  preench2: 'rgba(120,120,128,0.20)', // systemFill — botao cinza
-  realce: '#D1D1D6',           // systemGray4 — linha tocada
-  folha: '#FFFFFF',            // fundo das folhas que sobem
-  sombra: '#000000',
+  fundo: '#F6F5FA',
+  fundoSimples: '#FFFFFF',
+  celula: '#FFFFFF',
+  celula2: '#F0EEF6',
+  rotulo: '#15131F',
+  rotulo2: '#5E5A6E',          // 6,6:1 sobre branco
+  rotulo3: '#8E8A9E',          // SO' glifo, placeholder e legenda pequena
+  seta: '#C4C0D2',
+  separador: '#E4E1EE',
+  preench: 'rgba(110,100,150,0.10)',
+  preench2: 'rgba(110,100,150,0.18)',
+  realce: '#ECE9F5',
+  folha: '#FFFFFF',
+  sombra: '#2A1F66',
 
-  // ── Nomes antigos (mesmos valores) ────────────────────────────────────
-  ink: '#000000',
-  charcoal: '#3A3A3C',
-  slate: '#6C6C70',
-  mist: '#8E8E93',
-  cloud: 'rgba(118,118,128,0.12)',
-  snow: '#F2F2F7',
+  // ── Nomes antigos ─────────────────────────────────────────────────────
+  ink: '#15131F',
+  charcoal: '#3E3A4E',
+  slate: '#5E5A6E',
+  mist: '#8E8A9E',
+  cloud: 'rgba(110,100,150,0.10)',
+  snow: '#F6F5FA',
   white: '#FFFFFF',
-  border: '#C6C6C8',
-  accent: '#000000',
-  accentLight: '#E5E5EA',
-  highlight: '#BFDBFE',         // frase em leitura, na visao de Texto
-  highlightSpoken: '#D4D4D8',
-  playerBg: 'rgba(20, 20, 22, 0.96)',
-  playerBgFallback: '#14141680',
-  hlSentence: 'rgba(165, 175, 250, 0.42)', // destaque sobre a pagina do PDF
+  border: '#E4E1EE',
+  accent: '#15131F',
+  accentLight: '#ECE9F5',
+  highlight: 'rgba(91,67,200,0.14)',   // frase em leitura, na visão de Texto
+  highlightSpoken: '#E4E1EE',
+  playerBg: 'rgba(21,19,31,0.92)',
+  playerBgFallback: '#15131FCC',
+  hlSentence: 'rgba(140,119,240,0.35)', // destaque sobre a página do PDF
 };
 
 export type Paleta = typeof colors;
 
-// Escada de elevacao do iOS no escuro: #000 -> #1C1C1E -> #2C2C2E.
-export const paletaEscura: Paleta = {
-  ...colors,
-  fundo: '#000000',
-  fundoSimples: '#000000',
-  celula: '#1C1C1E',
-  celula2: '#2C2C2E',
-  rotulo: '#FFFFFF',
-  rotulo2: '#98989F',          // secondaryLabel do escuro: 6,6:1 sobre #1C1C1E
-  rotulo3: '#8E8E93',
-  seta: '#5A5A5E',
-  separador: '#38383A',
-  preench: 'rgba(118,118,128,0.24)',
-  preench2: 'rgba(120,120,128,0.36)',
-  realce: '#3A3A3C',
-  folha: '#1C1C1E',
-  ink: '#FFFFFF',
-  charcoal: '#E5E5EA',
-  slate: '#98989F',
-  mist: '#8E8E93',
-  cloud: 'rgba(118,118,128,0.24)',
-  snow: '#000000',
-  white: '#1C1C1E',
-  border: '#38383A',
-  accent: '#FFFFFF',
-  accentLight: '#2C2C2E',
-  highlight: '#39406F',
-  highlightSpoken: '#3A3A3C',
+// ── PAPEL: editorial, cor de papel, serifa, terracota ──────────────────────
+const paletaPapel: Paleta = {
+  fundo: '#F7F3EC',
+  fundoSimples: '#FBF8F2',
+  celula: '#FFFFFF',
+  celula2: '#F1EBE0',
+  rotulo: '#1E1C19',
+  rotulo2: '#5C564D',          // 6,6:1 sobre o papel
+  rotulo3: '#8A8276',
+  seta: '#C9C0B1',
+  separador: '#E3DCCF',
+  preench: 'rgba(120,100,70,0.10)',
+  preench2: 'rgba(120,100,70,0.18)',
+  realce: '#EDE6D9',
+  folha: '#FBF8F2',
+  sombra: '#3C2814',
+  ink: '#1E1C19',
+  charcoal: '#3B372F',
+  slate: '#5C564D',
+  mist: '#8A8276',
+  cloud: 'rgba(120,100,70,0.10)',
+  snow: '#F7F3EC',
+  white: '#FFFFFF',
+  border: '#E3DCCF',
+  accent: '#1E1C19',
+  accentLight: '#EDE6D9',
+  highlight: '#F4DF95',                // marca-texto
+  highlightSpoken: '#E3DCCF',
+  playerBg: 'rgba(30,28,25,0.92)',
+  playerBgFallback: '#1E1C19CC',
+  hlSentence: 'rgba(244,215,110,0.55)',
 };
 
+// ── NOITE: escuro, âmbar, a cor da tela vem da capa ────────────────────────
+const paletaNoite: Paleta = {
+  fundo: '#0B0B0D',
+  fundoSimples: '#0B0B0D',
+  celula: '#1C1C1F',
+  celula2: '#26262A',
+  rotulo: '#F5F5F7',
+  rotulo2: '#A1A1AA',          // 6,6:1 sobre #1C1C1F
+  rotulo3: '#8E8E93',
+  seta: '#4A4A50',
+  separador: '#2E2E33',
+  preench: 'rgba(118,118,128,0.24)',
+  preench2: 'rgba(120,120,128,0.36)',
+  realce: '#2C2C30',
+  folha: '#1C1C1F',
+  sombra: '#000000',
+  ink: '#F5F5F7',
+  charcoal: '#E4E4E7',
+  slate: '#A1A1AA',
+  mist: '#8E8E93',
+  cloud: 'rgba(118,118,128,0.24)',
+  snow: '#0B0B0D',
+  white: '#1C1C1F',
+  border: '#2E2E33',
+  accent: '#F5F5F7',
+  accentLight: '#26262A',
+  highlight: 'rgba(255,159,10,0.28)',
+  highlightSpoken: '#2C2C30',
+  playerBg: 'rgba(28,28,31,0.94)',
+  playerBgFallback: '#1C1C1FEE',
+  hlSentence: 'rgba(255,159,10,0.35)',
+};
+
+/** Compatibilidade: quem pedia «a escura» recebe a Noite. */
+export const paletaEscura = paletaNoite;
+
+const PALETAS: Record<Tema, Paleta> = { vidro: colors, papel: paletaPapel, noite: paletaNoite };
+
 export function useTema(): Paleta {
-  return useColorScheme() === 'dark' ? paletaEscura : colors;
+  return PALETAS[useTemaAtivo()];
+}
+
+// ── O que muda além da cor ─────────────────────────────────────────────────
+// Fontes serifadas (Papel). 🚨 Fonte própria no iOS: NÃO somar `fontWeight`
+// (o iOS procura a variante «bold» de um arquivo que não tem e cai no padrão).
+export const FONTES = {
+  serif: 'Newsreader_500Medium',
+  serifItalico: 'Newsreader_500Medium_Italic',
+  serifTexto: 'Newsreader_400Regular',
+  serifTextoItalico: 'Newsreader_400Regular_Italic',
+} as const;
+
+export type Visual = {
+  tema: Tema;
+  escuro: boolean;
+  acento: string;          // controle, link, aba ativa — contraste ≥ 4,5:1 no fundo
+  acento2: string;         // o mesmo matiz, mais claro (enfeite, sobre cor escura)
+  sobreAcento: string;     // texto/ícone em cima do acento
+  frase: string;           // fundo da frase que está tocando (visão de Texto)
+  palavra: string;         // fundo da palavra que está tocando
+  sobrePalavra: string;
+  /** Serifa nos títulos (Papel). undefined = SF Pro. */
+  serifTitulo?: string;
+  serifTituloItalico?: string;
+  /** Serifa no texto corrido do leitor (Papel). */
+  serifLeitura?: string;
+  /** `grafica`: bloco de cor viva com o título em sans (Vidro).
+   *  `livro`: capa de livro, título em serifa itálica e autor (Papel, Noite). */
+  capa: 'grafica' | 'livro';
+  raioCartao: number;
+};
+
+const VISUAIS: Record<Tema, Visual> = {
+  vidro: {
+    tema: 'vidro', escuro: false, acento: '#5B43C8', acento2: '#8C77F0', sobreAcento: '#FFFFFF',
+    frase: 'rgba(91,67,200,0.12)', palavra: '#5B43C8', sobrePalavra: '#FFFFFF',
+    capa: 'grafica', raioCartao: 30,
+  },
+  papel: {
+    tema: 'papel', escuro: false, acento: '#B4472A', acento2: '#D9774F', sobreAcento: '#FFFFFF',
+    frase: '#F4DF95', palavra: '#E9C75A', sobrePalavra: '#1E1C19',
+    serifTitulo: FONTES.serif, serifTituloItalico: FONTES.serifItalico, serifLeitura: FONTES.serifTexto,
+    capa: 'livro', raioCartao: 22,
+  },
+  noite: {
+    tema: 'noite', escuro: true, acento: '#FF9F0A', acento2: '#FFB340', sobreAcento: '#000000',
+    frase: 'rgba(255,159,10,0.26)', palavra: '#FF9F0A', sobrePalavra: '#000000',
+    capa: 'livro', raioCartao: 26,
+  },
+};
+
+export function useVisual(): Visual {
+  return VISUAIS[useTemaAtivo()];
+}
+
+/** Paleta e visual de um tema qualquer — as miniaturas da Aparência. */
+export const paletaDe = (t: Tema): Paleta => PALETAS[t];
+export const visualDe = (t: Tema): Visual => VISUAIS[t];
+
+/** Estilo de título: serifa no Papel (sem `fontWeight`), nada nos outros. */
+export function estiloTitulo(v: Visual, italico = false): { fontFamily?: string; fontWeight?: '400' } {
+  if (!v.serifTitulo) return {};
+  return { fontFamily: italico ? v.serifTituloItalico : v.serifTitulo, fontWeight: '400' };
+}
+
+// ── Capas desenhadas ────────────────────────────────────────────────────────
+// 🚨 A «capa» era a 1ª página do PDF: folha branca com letra miúda. A
+//    biblioteca virava uma grade de papel em branco — foi o que mais pesou no
+//    «está feio». Agora a capa é desenhada: a cor sai do título (sempre a
+//    mesma para o mesmo livro) e o desenho segue o tema.
+export type CorDeCapa = { fundo: string; texto: string; enfeite: string };
+
+// Branco sobre cada fundo ≥ 4,9:1 (medido 21/12; a 1ª versão tinha 3,7:1).
+const CAPAS_GRAFICAS: CorDeCapa[] = [
+  { fundo: '#5B43C8', texto: '#FFFFFF', enfeite: '#8C77F0' },
+  { fundo: '#C4452A', texto: '#FFFFFF', enfeite: '#FF9E85' },
+  { fundo: '#0E7A5A', texto: '#FFFFFF', enfeite: '#4CC49A' },
+  { fundo: '#1E66CC', texto: '#FFFFFF', enfeite: '#7DAEFF' },
+  { fundo: '#94600A', texto: '#FFFFFF', enfeite: '#F2C063' },
+  { fundo: '#B83A73', texto: '#FFFFFF', enfeite: '#F58DBE' },
+  { fundo: '#0D7185', texto: '#FFFFFF', enfeite: '#5CC6D8' },
+  { fundo: '#3B3F9E', texto: '#FFFFFF', enfeite: '#8A8FF0' },
+];
+
+const CAPAS_LIVRO: CorDeCapa[] = [
+  { fundo: '#7A2E2A', texto: '#F3E6D3', enfeite: '#E8C9A8' },
+  { fundo: '#1F3A5F', texto: '#F1E3B4', enfeite: '#E6C877' },
+  { fundo: '#2F4A3A', texto: '#EFE6D2', enfeite: '#C9D8B6' },
+  { fundo: '#9A5A22', texto: '#FFF4E6', enfeite: '#F2C89A' },
+  { fundo: '#4B2E4F', texto: '#F0DDE8', enfeite: '#D4A9C8' },
+  { fundo: '#3D4A55', texto: '#E9EEF2', enfeite: '#B8C6D1' },
+  { fundo: '#55552A', texto: '#F1EBCF', enfeite: '#D8D29C' },
+  { fundo: '#1E4D52', texto: '#D6EFEA', enfeite: '#9FD3CB' },
+];
+
+function hashTitulo(t: string): number {
+  let h = 0;
+  for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+export function corDaCapa(titulo: string, estilo: Visual['capa']): CorDeCapa {
+  const lista = estilo === 'grafica' ? CAPAS_GRAFICAS : CAPAS_LIVRO;
+  return lista[hashTitulo(titulo || '?') % lista.length];
 }
 
 // ── Cores do sistema ──────────────────────────────────────────────────────
@@ -99,7 +249,7 @@ const SISTEMA_ESCURO: typeof SISTEMA_CLARO = {
 };
 export type CoresSistema = typeof SISTEMA_CLARO;
 export function useSistema(): CoresSistema {
-  return useColorScheme() === 'dark' ? SISTEMA_ESCURO : SISTEMA_CLARO;
+  return useVisual().escuro ? SISTEMA_ESCURO : SISTEMA_CLARO;
 }
 
 // Fontes — `System` e' o SF Pro no iOS.
@@ -141,7 +291,7 @@ export const espaco = {
 // Raios do iOS 26: listas e cartoes bem arredondados, botao em capsula, e a
 // CAPA do livro quase reta — livro tem quina; capa de 24 lê como botao.
 export const raio = {
-  capa: 4, pequeno: 10, medio: 14, grande: 20, cartao: 26, folha: 34, pilula: 999,
+  capa: 4, capaGrafica: 12, pequeno: 10, medio: 14, grande: 20, cartao: 26, folha: 34, pilula: 999,
 } as const;
 
 // 🚨 Alvo de toque minimo da Apple. E' requisito, nao sugestao.
@@ -153,18 +303,10 @@ export const perigo = '#FF3B30';
 // Verde de acerto (quiz da IA) — o systemGreen, so' para «certo».
 export const sucesso = '#34C759';
 
-// ── Acento em dois tons, por CONTRASTE medido ─────────────────────────────
-// 🚨 O `#8C9CFF` da' 2,44:1 sobre o fundo claro — reprova como texto. O tom
-//    claro mantem o matiz (231,7 graus) e sobe para 4,68:1; sobre o escuro o
-//    original da' 7,28:1 e fica.
-export const acento = {
-  sobreClaro: '#455FFF',
-  sobreEscuro: '#8C9CFF',
-} as const;
-
-/** O acento certo para o esquema em uso. */
+// ── Acento ────────────────────────────────────────────────────────────────
+/** O acento do tema em uso (contraste medido em cada fundo). */
 export function useAcento(): string {
-  return useColorScheme() === 'dark' ? acento.sobreEscuro : acento.sobreClaro;
+  return useVisual().acento;
 }
 
 /** O acento com transparencia — fundo do botao «tingido» do iOS. */

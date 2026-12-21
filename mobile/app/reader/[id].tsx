@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useCallback, useMemo, memo } from 'react';
 import {
   View, Text, Pressable, ActivityIndicator, FlatList, ScrollView,
-  Dimensions, Alert, Platform, StyleSheet, useColorScheme, } from 'react-native';
+  Dimensions, Alert, Platform, StyleSheet, type StyleProp, type TextStyle,
+} from 'react-native';
 import { Image } from 'expo-image';
 import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,7 +17,9 @@ import Svg, { Path } from 'react-native-svg';
 import { Player } from '@/components/PlayerBar';
 import { Folha, LinhaFolha } from '@/components/Folha';
 import { BotaoVidro, Botao, Segmentado, Secao, Celula, Simbolo } from '@/components/ios';
-import { tipo, espaco, raio, fonts, useTema, useSistema, type Paleta } from '@/lib/theme';
+import {
+  tipo, espaco, raio, fonts, useTema, useSistema, type Paleta, useVisual, estiloTitulo, type Visual,
+} from '@/lib/theme';
 import {
   ensurePlayerSetup, loadAndPlay, play as tpPlay, pause as tpPause,
   jumpBy, seekTo as tpSeek, setRate as tpSetRate, definirAvanco,
@@ -29,7 +32,8 @@ import {
   audioUrl, pageImageUrl, coverUrl, authHeaders, getVoices, saveVoice,
   listarMarcadores, criarMarcador, editarMarcador, apagarMarcador,
   renomearDocumento, fraseDoErro,
-  type Chunk, type Voz, type Marcador,
+  type Chunk, type Voz, type Marcador, type TocItem,
+  temCapaDeLivro,
 } from '@/lib/api';
 import { mapearSumario, capituloDoTrecho, faixaDoCapitulo } from '@/lib/capitulo';
 import {
@@ -65,13 +69,14 @@ const semResposta = (e: any) => !e?.response;
 
 export default function Reader() {
   const c = useTema();
-  const styles = useMemo(() => criarEstilos(c), [c]);
+  const v = useVisual();
+  const styles = useMemo(() => criarEstilos(c, v), [c, v]);
   const { id } = useLocalSearchParams<{ id: string }>();
   const docId = String(id);
   const insets = useSafeAreaInsets();
   const bottomPad = PLAYER_H + insets.bottom + 16;
   const sis = useSistema();
-  const escuro = useColorScheme() === 'dark';
+  const escuro = v.escuro;
   // A barra de cima FLUTUA sobre as paginas (desfoque do iOS): a lista
   // precisa saber a altura dela para a primeira pagina nao nascer escondida.
   const [altCabecalho, setAltCabecalho] = useState(insets.top + 104);
@@ -785,7 +790,6 @@ export default function Reader() {
         />
       ) : (
         <TextView
-          docId={docId}
           chunks={data.chunks}
           chunkIdx={chunkIdx}
           boundaries={boundaries}
@@ -793,6 +797,8 @@ export default function Reader() {
           onPlayChunk={(i) => playChunk(i, 0)}
           bottomPadding={bottomPad}
           topPadding={altCabecalho}
+          toc={toc}
+          capituloDe={capituloDe}
         />
       )}
 
@@ -856,11 +862,13 @@ export default function Reader() {
           </View>
         ) : null}
 
-        {/* Páginas | Texto — o controle segmentado NATIVO do iOS. */}
+        {/* Texto | Páginas — o controle segmentado NATIVO do iOS, na ordem da
+            direção escolhida (21/12): o texto vem primeiro. A visão que abre
+            continua a de Páginas, como antes. */}
         <Segmentado
-          valores={['Páginas', 'Texto']}
-          indice={viewMode === 'pdf' ? 0 : 1}
-          aoMudar={(i) => setViewMode(i === 0 ? 'pdf' : 'text')}
+          valores={['Texto', 'Páginas']}
+          indice={viewMode === 'text' ? 0 : 1}
+          aoMudar={(i) => setViewMode(i === 0 ? 'text' : 'pdf')}
           estilo={styles.segmentado}
         />
         <View style={styles.cabecalhoFilete} pointerEvents="none" />
@@ -870,6 +878,7 @@ export default function Reader() {
       <View style={[styles.playerFloat, { paddingBottom: insets.bottom + 8 }]} pointerEvents="box-none">
         <Player
           coverId={doc.id}
+          capaDesenhada={!temCapaDeLivro(doc)}
           titulo={doc.title}
           chapter={chapterName || `Página ${currentPage}`}
           page={chunk?.page || 1}
@@ -1027,7 +1036,8 @@ const PdfPage = memo(function PdfPage({ docId, page, words, isActive, boundaries
   onPress: (relX: number, relY: number) => void;
 }) {
   const c = useTema();
-  const styles = useMemo(() => criarEstilos(c), [c]);
+  const v = useVisual();
+  const styles = useMemo(() => criarEstilos(c, v), [c, v]);
   let pathD = '';
   if (isActive && words?.length && activeBIdx >= 0 && boundaries.length) {
     const ratio = activeBIdx / boundaries.length;
@@ -1072,63 +1082,329 @@ const PdfPage = memo(function PdfPage({ docId, page, words, isActive, boundaries
   );
 });
 
-// ===== Text view — texto puro, scroll, click pra tocar trecho =====
-function TextView({ docId, chunks, chunkIdx, boundaries, activeBIdx, onPlayChunk, bottomPadding, topPadding }: {
-  docId: string; chunks: Chunk[]; chunkIdx: number;
+// ===== Vista de Texto =====
+// 21/12/2026 — o desenho da direção escolhida (mocks Vidro · Papel · Noite):
+//   · Vidro: o texto mora num cartão branco de canto grande sobre o lilás;
+//   · Papel: o texto vai direto no papel, em serifa (Newsreader), sem cartão;
+//   · Noite: escuro, como já era.
+// Em todos: cada capítulo abre com a página em versalete no acento e o título
+// grande; o que já foi lido fica no cinza secundário; e, tocando, a FRASE em
+// leitura ganha o fundo `v.frase` e a PALAVRA falada o fundo `v.palavra`.
+//
+// 🚨 Nada aqui decide o que toca: as marcas de tempo (`boundaries`) e o índice
+//    da palavra (`activeBIdx`) chegam prontos do leitor. Esta parte só ACHA no
+//    texto do trecho onde cada marca está, para pintar.
+
+/** Início e fim (em caracteres) de cada marca de tempo dentro do texto do trecho. */
+type Faixa = { ini: number; fim: number } | null;
+
+// Distância máxima entre uma palavra achada e a próxima. Sem limite, uma
+// marca que não bate («3» lido como «três») faria a busca pular para um «a»
+// lá no fim do trecho, e o resto do realce andaria fora de lugar.
+const SALTO_MAXIMO = 80;
+
+/** Casa as marcas de tempo com o texto, em ordem. `null` se menos da metade
+ *  bateu — aí as marcas não são deste texto (troca de trecho em andamento, ou
+ *  o servidor leu outro texto) e o realce cai no trecho inteiro. */
+function mapearPalavras(texto: string, marcas: Boundary[]): Faixa[] | null {
+  if (!texto || !marcas.length) return null;
+  const baixo = texto.toLowerCase();
+  const faixas: Faixa[] = [];
+  let cursor = 0;
+  let achadas = 0;
+  for (const m of marcas) {
+    const w = (m.text || '').trim().toLowerCase();
+    const i = w ? baixo.indexOf(w, cursor) : -1;
+    if (i < 0 || i - cursor > SALTO_MAXIMO) { faixas.push(null); continue; }
+    faixas.push({ ini: i, fim: i + w.length });
+    cursor = i + w.length;
+    achadas++;
+  }
+  return achadas >= Math.max(1, marcas.length / 2) ? faixas : null;
+}
+
+const PONTO_FINAL = /[.!?…]/;
+const ESPACO = /\s/;
+const FECHA = /["”’»)\]]/;
+
+/** A frase que contém a palavra [ini, fim), sem sair de [lo, hi). Quebra de
+ *  linha também encerra frase (título, item de lista). */
+function fraseEm(t: string, ini: number, fim: number, lo: number, hi: number): [number, number] {
+  let a = ini;
+  while (a > lo) {
+    const ch = t[a - 1];
+    if (ch === '\n' || (PONTO_FINAL.test(ch) && ESPACO.test(t[a] ?? ' '))) break;
+    a--;
+  }
+  while (a < ini && ESPACO.test(t[a])) a++;
+  let b = fim;
+  while (b < hi) {
+    const ch = t[b];
+    if (ch === '\n') break;
+    b++;
+    if (PONTO_FINAL.test(ch) && (b >= hi || ESPACO.test(t[b]) || FECHA.test(t[b]))) break;
+  }
+  while (b < hi && FECHA.test(t[b])) b++;
+  return [a, b];
+}
+
+// Mesma normalização de src/lib/capitulo.ts: sem acento, sem pontuação.
+const normal = (t: string) =>
+  String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+const LETRA = /[0-9A-Za-zÀ-ÖØ-öø-ÿ]/;
+const SEPARA_TITULO = /[\s:.;—–-]/;
+
+/** O servidor começa um trecho novo em cada título do sumário, e o texto do
+ *  trecho ABRE com o título. Devolve onde o título acaba e onde o corpo
+ *  começa — para o título virar cabeçalho sem aparecer duas vezes.
+ *  `{ titulo: 0 }` = o trecho não abre com o título (PDF que não bateu). */
+function cortarTitulo(texto: string, titulo: string): { titulo: number; corpo: number } {
+  const alvo = normal(titulo);
+  if (!alvo) return { titulo: 0, corpo: 0 };
+  const max = Math.min(texto.length, titulo.length * 2 + 16);
+  for (let k = 1; k <= max; k++) {
+    if (LETRA.test(texto[k] ?? '')) continue;          // só corta em fim de palavra
+    if (normal(texto.slice(0, k)) === alvo) {
+      let j = k;
+      while (j < texto.length && SEPARA_TITULO.test(texto[j])) j++;
+      return { titulo: k, corpo: j };
+    }
+  }
+  return { titulo: 0, corpo: 0 };
+}
+
+/** Abertura de capítulo: o título do sumário e onde ele está no texto. */
+type Abertura = { titulo: string; nivel: number; corte: { titulo: number; corpo: number } };
+type SecaoTexto = { trechos: Chunk[] };
+
+/** Pinta o pedaço [de, ate) do texto com a frase e a palavra em leitura.
+ *  A palavra vai DENTRO da frase: o fundo dela cobre o da frase só ali. */
+function pintar(
+  t: string, de: number, ate: number,
+  f0: number, f1: number, p0: number, p1: number,
+  estFrase: StyleProp<TextStyle>, estPalavra: StyleProp<TextStyle>,
+): React.ReactNode {
+  if (f0 < 0 || f1 <= de || f0 >= ate) return t.slice(de, ate);
+  const s0 = Math.max(f0, de);
+  const s1 = Math.min(f1, ate);
+  const dentro: React.ReactNode[] = [];
+  if (p0 >= 0 && p1 > s0 && p0 < s1) {
+    const w0 = Math.max(p0, s0);
+    const w1 = Math.min(p1, s1);
+    if (w0 > s0) dentro.push(t.slice(s0, w0));
+    dentro.push(<Text key="palavra" style={estPalavra}>{t.slice(w0, w1)}</Text>);
+    if (s1 > w1) dentro.push(t.slice(w1, s1));
+  } else {
+    dentro.push(t.slice(s0, s1));
+  }
+  return [
+    s0 > de ? t.slice(de, s0) : null,
+    <Text key="frase" style={estFrase}>{dentro}</Text>,
+    ate > s1 ? t.slice(s1, ate) : null,
+  ];
+}
+
+type EstadoTrecho = 'lido' | 'atual' | 'adiante';
+
+/** Um trecho do texto. Memorizado: o leitor renderiza a cada 250 ms (o
+ *  relógio do player), e só o trecho em leitura precisa se repintar. */
+const LinhaTexto = memo(function LinhaTexto({
+  trecho, estado, f0, f1, p0, p1, abertura, styles, aoTocar, aoMedir,
+}: {
+  trecho: Chunk; estado: EstadoTrecho;
+  /** Frase e palavra em leitura (caracteres no texto); -1 = sem realce fino. */
+  f0: number; f1: number; p0: number; p1: number;
+  abertura?: Abertura;
+  styles: ReturnType<typeof criarEstilos>;
+  aoTocar: (idx: number) => void;
+  aoMedir: (idx: number, y: number) => void;
+}) {
+  const t = trecho.text;
+  const atual = estado === 'atual';
+  // Sem palavra localizada (parado, ou marcas ainda chegando): o trecho
+  // inteiro leva o fundo da frase — o mesmo sinal de antes, «é aqui».
+  const blocoInteiro = atual && f0 < 0;
+  const corCorpo = estado === 'lido' ? styles.corLido : atual ? styles.corAtual : styles.corAdiante;
+  const cortaTitulo = !!abertura && abertura.corte.titulo > 0;
+  const inicioCorpo = cortaTitulo ? abertura!.corte.corpo : 0;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Ouvir a partir deste trecho"
+      accessibilityState={{ selected: atual }}
+      onPress={() => aoTocar(trecho.index)}
+      onLayout={(e) => aoMedir(trecho.index, e.nativeEvent.layout.y)}
+      style={[styles.textChunk, blocoInteiro && styles.textChunkActive]}
+    >
+      {abertura ? (
+        <View style={styles.abertura}>
+          <Text style={styles.sobretitulo}>Página {trecho.page}</Text>
+          {/* 🚨 «Make useful text selectable» — num leitor, copiar um
+              trecho e' basico. Vale para o título também. */}
+          <Text selectable accessibilityRole="header"
+            style={abertura.nivel > 1 ? styles.tituloSecundario : styles.tituloCapitulo}>
+            {cortaTitulo
+              ? pintar(t, 0, abertura.corte.titulo, f0, f1, p0, p1, styles.frase, styles.palavra)
+              : abertura.titulo}
+          </Text>
+        </View>
+      ) : null}
+      {inicioCorpo < t.length ? (
+        <Text selectable style={[styles.textBody, corCorpo]}>
+          {pintar(t, inicioCorpo, t.length, f0, f1, p0, p1, styles.frase, styles.palavra)}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+});
+
+function TextView({
+  chunks, chunkIdx, boundaries, activeBIdx, onPlayChunk, bottomPadding, topPadding, toc, capituloDe,
+}: {
+  chunks: Chunk[]; chunkIdx: number;
   boundaries: Boundary[]; activeBIdx: number;
   onPlayChunk: (idx: number) => void;
   bottomPadding: number;
   /** Altura da barra que flutua por cima: o trecho ativo para logo abaixo dela. */
   topPadding: number;
+  toc?: TocItem[];
+  /** Capítulo (índice no sumário) de um trecho — o mesmo do player. */
+  capituloDe: (idx: number) => number;
 }) {
   const c = useTema();
-  const styles = useMemo(() => criarEstilos(c), [c]);
+  const v = useVisual();
+  const styles = useMemo(() => criarEstilos(c, v), [c, v]);
+  const noCartao = v.tema === 'vidro';
   const scrollRef = useRef<ScrollView>(null);
-  const offsetsRef = useRef<Record<number, number>>({});
+  // A posição de um trecho é relativa ao bloco do capítulo (cartão): a
+  // rolagem soma a do bloco com a do trecho dentro dele.
+  const ySecao = useRef<Record<number, number>>({});
+  const yTrecho = useRef<Record<number, number>>({});
+  const jaPosicionou = useRef(false);
+  const idxAtual = useRef(chunkIdx);
+  idxAtual.current = chunkIdx;
 
-  // Quando chunkIdx muda OU quando a TextView é montada (mudança de view),
-  // rola pra posição do chunk ativo
-  useEffect(() => {
-    const y = offsetsRef.current[chunkIdx];
-    if (y != null) {
-      scrollRef.current?.scrollTo({ y: Math.max(0, y - topPadding - 24), animated: true });
+  // Blocos por capítulo + a abertura de cada capítulo.
+  const { secoes, secaoDe, aberturas } = useMemo(() => {
+    const secoes: SecaoTexto[] = [];
+    const secaoDe: Record<number, number> = {};
+    const aberturas: Record<number, Abertura> = {};
+    let capAnterior = Number.NaN;
+    for (const tr of chunks) {
+      const cap = capituloDe(tr.index);
+      if (cap !== capAnterior || !secoes.length) {
+        secoes.push({ trechos: [] });
+        if (cap >= 0 && toc?.[cap]) {
+          aberturas[tr.index] = {
+            titulo: toc[cap].title,
+            nivel: toc[cap].level,
+            corte: cortarTitulo(tr.text, toc[cap].title),
+          };
+        }
+        capAnterior = cap;
+      }
+      secoes[secoes.length - 1].trechos.push(tr);
+      secaoDe[tr.index] = secoes.length - 1;
     }
-  }, [chunkIdx]);
+    return { secoes, secaoDe, aberturas };
+  }, [chunks, capituloDe, toc]);
+
+  const rolarAte = useCallback((idx: number, animado: boolean) => {
+    const ys = ySecao.current[secaoDe[idx]];
+    const yt = yTrecho.current[idx];
+    if (ys == null || yt == null) return false;
+    scrollRef.current?.scrollTo({ y: Math.max(0, ys + yt - topPadding - 24), animated: animado });
+    return true;
+  }, [secaoDe, topPadding]);
+
+  // Quando chunkIdx muda, rola pra posição do chunk ativo
+  useEffect(() => { rolarAte(chunkIdx, true); }, [chunkIdx]);
+
+  // Ao abrir a vista de Texto, as medidas chegam DEPOIS do efeito acima: sem
+  // isto, quem trocava de Páginas para Texto caía no começo do livro, longe
+  // do trecho que estava ouvindo. Uma vez só, sem animação. Num ref: as
+  // medidas chegam por callbacks estáveis, e o `rolarAte` tem de ser o atual.
+  const posicionarNaAbertura = useRef(() => {});
+  posicionarNaAbertura.current = () => {
+    if (!jaPosicionou.current && rolarAte(idxAtual.current, false)) jaPosicionou.current = true;
+  };
+
+  // Tocar um trecho por um callback estável: o leitor manda uma função nova a
+  // cada render, e isso desfaria a memória de todas as linhas.
+  const tocarRef = useRef(onPlayChunk);
+  tocarRef.current = onPlayChunk;
+  const aoTocar = useCallback((i: number) => tocarRef.current(i), []);
+  const aoMedir = useCallback((i: number, y: number) => {
+    yTrecho.current[i] = y;
+    if (i === idxAtual.current) posicionarNaAbertura.current();
+  }, []);
+
+  // Palavra em leitura. Entre duas palavras (pausa da fala, ou o player
+  // parado) o índice vem -1: vale a última palavra DESTAS marcas, senão o
+  // realce piscaria a cada vírgula.
+  const ultima = useRef<{ marcas: Boundary[]; i: number }>({ marcas: [], i: -1 });
+  let bi = activeBIdx;
+  if (bi >= 0) ultima.current = { marcas: boundaries, i: bi };
+  else if (ultima.current.marcas === boundaries) bi = ultima.current.i;
+
+  const textoAtual = chunks[chunkIdx]?.text ?? '';
+  const faixas = useMemo(() => mapearPalavras(textoAtual, boundaries), [textoAtual, boundaries]);
+  let palavra: Faixa = null;
+  if (faixas && bi >= 0) {
+    for (let j = Math.min(bi, faixas.length - 1); j >= 0 && !palavra; j--) palavra = faixas[j];
+  }
+  let f0 = -1, f1 = -1, p0 = -1, p1 = -1;
+  if (palavra) {
+    // O título do capítulo é uma frase à parte (não tem ponto final).
+    const corte = aberturas[chunkIdx]?.corte;
+    const noTitulo = !!corte && corte.titulo > 0 && palavra.ini < corte.titulo;
+    const lo = corte && corte.titulo > 0 && !noTitulo ? corte.corpo : 0;
+    const hi = noTitulo ? corte!.titulo : textoAtual.length;
+    [f0, f1] = fraseEm(textoAtual, palavra.ini, palavra.fim, lo, hi);
+    p0 = palavra.ini;
+    p1 = palavra.fim;
+  }
 
   return (
     <ScrollView
       ref={scrollRef}
       style={styles.textoFundo}
-      contentContainerStyle={[styles.textWrap, { paddingTop: topPadding + espaco.padrao, paddingBottom: bottomPadding }]}
+      contentContainerStyle={{ paddingTop: topPadding + espaco.padrao, paddingBottom: bottomPadding }}
       showsVerticalScrollIndicator={false}
     >
-      {chunks.map((tr) => {
-        const isActive = tr.index === chunkIdx;
-        return (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Ouvir a partir deste trecho"
-            key={tr.index}
-            onPress={() => onPlayChunk(tr.index)}
-            onLayout={(e) => { offsetsRef.current[tr.index] = e.nativeEvent.layout.y; }}
-            style={[styles.textChunk, isActive && styles.textChunkActive]}
-          >
-            {/* 🚨 «Make useful text selectable» — num leitor, copiar um
-                trecho e' basico, e nao dava. */}
-            <Text selectable style={[
-              styles.textBody,
-              isActive && styles.textBodyActive,
-            ]}>
-              {tr.text}
-            </Text>
-          </Pressable>
-        );
-      })}
+      {secoes.map((s, si) => (
+        <View
+          key={s.trechos[0]?.index ?? si}
+          style={noCartao ? styles.secaoCartao : styles.secaoSolta}
+          onLayout={(e) => { ySecao.current[si] = e.nativeEvent.layout.y; posicionarNaAbertura.current(); }}
+        >
+          {s.trechos.map((tr) => {
+            const atual = tr.index === chunkIdx;
+            return (
+              <LinhaTexto
+                key={tr.index}
+                trecho={tr}
+                estado={atual ? 'atual' : tr.index < chunkIdx ? 'lido' : 'adiante'}
+                f0={atual ? f0 : -1}
+                f1={atual ? f1 : -1}
+                p0={atual ? p0 : -1}
+                p1={atual ? p1 : -1}
+                abertura={aberturas[tr.index]}
+                styles={styles}
+                aoTocar={aoTocar}
+                aoMedir={aoMedir}
+              />
+            );
+          })}
+        </View>
+      ))}
     </ScrollView>
   );
 }
 
-const criarEstilos = (c: Paleta) => StyleSheet.create({
+const criarEstilos = (c: Paleta, v: Visual) => StyleSheet.create({
   fill: { flex: 1, backgroundColor: c.fundo },
   center: { alignItems: 'center', justifyContent: 'center', gap: espaco.pequeno },
 
@@ -1148,7 +1424,8 @@ const criarEstilos = (c: Paleta) => StyleSheet.create({
   navLado: { width: 96, flexDirection: 'row', alignItems: 'center', gap: espaco.pequeno },
   navLadoDireito: { justifyContent: 'flex-end' },
   navCentro: { flex: 1, minWidth: 0, alignItems: 'center' },
-  navTitulo: { ...tipo.destaque, color: c.rotulo, textAlign: 'center' },
+  // No Papel o nome do livro vai em serifa, como na capa.
+  navTitulo: { ...tipo.destaque, ...estiloTitulo(v), color: c.rotulo, textAlign: 'center' },
   navSub: { ...tipo.legenda, color: c.rotulo2, textAlign: 'center', marginTop: 1, fontVariant: ['tabular-nums'] },
 
   segmentado: { marginHorizontal: espaco.padrao, marginTop: espaco.pequeno },
@@ -1157,21 +1434,49 @@ const criarEstilos = (c: Paleta) => StyleSheet.create({
   pageWrap: { marginVertical: 4 },
   pageImg: { width: SCREEN_W, height: PAGE_HEIGHT, backgroundColor: c.fundoSimples },
 
-  // Vista de Texto: pagina de leitura no fundo simples (branco/preto), corpo
-  // de 17 com entrelinha folgada — a medida de leitura do iOS.
-  textoFundo: { flex: 1, backgroundColor: c.fundoSimples },
-  textWrap: { paddingHorizontal: espaco.ar },
+  // ── Vista de Texto ────────────────────────────────────────────────────
+  // Vidro: o lilás de fundo, com o texto no cartão. Papel e Noite: o fundo
+  // simples (o papel claro; o preto) e o texto direto nele.
+  textoFundo: { flex: 1, backgroundColor: v.tema === 'vidro' ? c.fundo : c.fundoSimples },
+  secaoCartao: {
+    marginHorizontal: espaco.medio, marginBottom: espaco.padrao,
+    paddingHorizontal: 20, paddingTop: 20, paddingBottom: espaco.pequeno,
+    backgroundColor: c.celula, borderRadius: v.raioCartao,
+    shadowColor: c.sombra, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 12,
+    elevation: 1,
+  },
+  // A margem do papel é mais larga: serifa de 20 pede a linha mais curta.
+  secaoSolta: {
+    paddingHorizontal: v.serifLeitura ? espaco.ar + espaco.micro : espaco.ar,
+    marginBottom: espaco.ar,
+  },
+  abertura: { marginBottom: espaco.medio, gap: espaco.pequeno },
+  sobretitulo: {
+    ...tipo.legenda, fontWeight: '700', letterSpacing: 1.2, textTransform: 'uppercase',
+    color: v.acento,
+  },
+  tituloCapitulo: { ...tipo.titulo1, ...estiloTitulo(v), color: c.rotulo },
+  tituloSecundario: { ...tipo.titulo3, ...estiloTitulo(v), color: c.rotulo },
   textChunk: {
     marginHorizontal: -espaco.medio, paddingHorizontal: espaco.medio, paddingVertical: 6,
     borderRadius: raio.pequeno, marginBottom: espaco.medio,
   },
-  textChunkActive: { backgroundColor: c.highlight },
-  textBody: {
-    fontSize: 17, lineHeight: 27, letterSpacing: -0.2,
-    color: c.rotulo,
-    fontFamily: fonts.body,
-  },
-  textBodyActive: { color: c.rotulo },
+  // Trecho atual sem a palavra localizada: o bloco inteiro no fundo da frase.
+  textChunkActive: { backgroundColor: v.frase },
+  // 🚨 Papel: a Newsreader SEM `fontWeight` (o iOS cairia na fonte do sistema).
+  //    Corpo de 20/32 — a serifa tem olho menor que o SF e pede um ponto a mais.
+  textBody: v.serifLeitura
+    ? { fontFamily: v.serifLeitura, fontSize: 20, lineHeight: 32 }
+    : { fontSize: 17, lineHeight: 28, letterSpacing: -0.2, fontFamily: fonts.body },
+  corAdiante: { color: c.charcoal },
+  corAtual: { color: c.rotulo },
+  corLido: { color: c.rotulo2 },
+  frase: { backgroundColor: v.frase, color: c.rotulo },
+  // A palavra falada: pílula no acento. 🚨 No iPhone, fundo de texto ANINHADO
+  // não aceita canto redondo (vira atributo do NSAttributedString): o raio só
+  // aparece na web de teste. O peso NÃO muda — palavra mais larga empurraria
+  // a linha a cada palavra.
+  palavra: { backgroundColor: v.palavra, color: v.sobrePalavra, borderRadius: 6 },
 
   playerFloat: {
     position: 'absolute',
@@ -1192,7 +1497,10 @@ const criarEstilos = (c: Paleta) => StyleSheet.create({
   },
   faixaTexto: { ...tipo.nota, color: c.rotulo2, flex: 1 },
 
-  erroTitulo: { ...tipo.titulo3, color: c.rotulo, textAlign: 'center', paddingHorizontal: espaco.heroi, marginTop: espaco.pequeno },
+  erroTitulo: {
+    ...tipo.titulo3, ...estiloTitulo(v), color: c.rotulo, textAlign: 'center',
+    paddingHorizontal: espaco.heroi, marginTop: espaco.pequeno,
+  },
   erroTexto: { ...tipo.subtitulo, color: c.rotulo2, textAlign: 'center', paddingHorizontal: espaco.heroi },
   erroBotao: { marginTop: espaco.padrao },
 });

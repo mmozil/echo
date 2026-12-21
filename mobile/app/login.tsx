@@ -1,5 +1,9 @@
 // Entrar — o formulario agrupado do iOS: os dois campos num bloco so', com
 // filete entre eles, e o botao preenchido embaixo.
+//
+// 21/12/2026 — o fundo ganha os dois circulos da linguagem do Vidro (na cor do
+// tema, bem apagados, atras de tudo); o titulo usa a serifa no Papel; o cursor
+// dos campos sai na cor do tema.
 import { useState, useMemo, useRef } from 'react';
 import {
   View, Text, TextInput, KeyboardAvoidingView, Platform, Alert, ScrollView, StyleSheet,
@@ -8,10 +12,11 @@ import { router } from 'expo-router';
 import { login, fraseDoErro } from '@/lib/api';
 import { EchoLogo } from '@/components/EchoLogo';
 import { Botao, Celula, Secao } from '@/components/ios';
-import { tipo, espaco, useTema, type Paleta } from '@/lib/theme';
+import { tipo, espaco, useTema, useVisual, estiloTitulo, type Paleta } from '@/lib/theme';
 
 export default function Login() {
   const c = useTema();
+  const v = useVisual();
   const styles = useMemo(() => criarEstilos(c), [c]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -48,12 +53,18 @@ export default function Login() {
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.container}>
+      {/* Enfeite, nao conteudo: fica atras do formulario e nao recebe toque. */}
+      <View pointerEvents="none" style={StyleSheet.absoluteFill} accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants">
+        <View style={[styles.circuloGrande, { backgroundColor: v.acento2 }]} />
+        <View style={[styles.circuloPequeno, { backgroundColor: v.acento }]} />
+      </View>
       <ScrollView contentContainerStyle={styles.inner} keyboardShouldPersistTaps="handled">
         <View style={styles.logoRow}>
           <EchoLogo size="lg" />
         </View>
 
-        <Text style={styles.title} accessibilityRole="header">Entrar</Text>
+        <Text style={[styles.title, estiloTitulo(v)]} accessibilityRole="header">Entrar</Text>
         <Text style={styles.subtitle}>Sua biblioteca persiste entre web e celular</Text>
 
         <Secao estilo={styles.campos}>
@@ -71,6 +82,7 @@ export default function Login() {
                 autoComplete="email"
                 placeholder="seu@email.com"
                 placeholderTextColor={c.rotulo3}
+                selectionColor={v.acento}
                 returnKeyType="next"
                 blurOnSubmit={false}
                 onSubmitEditing={() => senhaRef.current?.focus()}
@@ -94,6 +106,7 @@ export default function Login() {
                 autoComplete="password"
                 placeholder="Obrigatória"
                 placeholderTextColor={c.rotulo3}
+                selectionColor={v.acento}
                 returnKeyType="go"
                 accessibilityLabel="Senha"
                 style={styles.input}
@@ -116,7 +129,15 @@ export default function Login() {
 }
 
 const criarEstilos = (c: Paleta) => StyleSheet.create({
-  container: { flex: 1, backgroundColor: c.fundo },
+  container: { flex: 1, backgroundColor: c.fundo, overflow: 'hidden' },
+  circuloGrande: {
+    position: 'absolute', width: 360, height: 360, borderRadius: 180,
+    top: -120, right: -140, opacity: 0.22,
+  },
+  circuloPequeno: {
+    position: 'absolute', width: 260, height: 260, borderRadius: 130,
+    top: '42%', left: -170, opacity: 0.1,
+  },
   inner: { flexGrow: 1, justifyContent: 'center', padding: espaco.padrao, paddingVertical: espaco.heroi },
   logoRow: { alignItems: 'center', marginBottom: espaco.secao },
   // 🚨 26pt nao existe na escala da Apple. Title 1 = 28/34.

@@ -43,7 +43,7 @@ export function Toque({
   dica?: string;
   alvoMinimo?: boolean;
   /** `tab` nas abas — o VoiceOver diz «aba, 1 de 3». */
-  papel?: 'button' | 'tab';
+  papel?: 'button' | 'tab' | 'radio';
   selecionado?: boolean;
 }) {
   const reduzido = useMovimentoReduzido();
@@ -70,7 +70,9 @@ export function Toque({
       accessibilityRole={papel}
       accessibilityLabel={rotulo}
       accessibilityHint={dica}
-      accessibilityState={{ disabled: !!disabled, selected: selecionado }}
+      accessibilityState={papel === 'radio'
+        ? { disabled: !!disabled, checked: !!selecionado }
+        : { disabled: !!disabled, selected: selecionado }}
       // 🚨 `alvoMinimo` so' garante o minimo de 44pt da Apple. NAO centra,
       //    NAO estica: quem manda no desenho e' o `style` de quem chama.
       style={[alvoMinimo && estilos.alvo, style, anim]}

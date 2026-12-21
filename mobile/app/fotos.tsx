@@ -9,6 +9,14 @@
 //    lado maior antes do OCR (`_LADO_MAXIMO_FOTO` em src/importar.py): mandar
 //    maior que isso é gastar 4G à toa. O app reduz para o MESMO tamanho, então
 //    o OCR recebe exatamente o que receberia.
+//
+// 21/12/2026 — cursor e andamento na cor do tema, miniaturas com o canto do
+// tema, «nenhuma pagina» no titulo do tema (serifa no Papel). As duas entradas
+// (camera azul, galeria verde) seguem iguais as da folha «Adicionar» da
+// biblioteca.
+// 🚨 SEM titulo grande de proposito: «Acrescentar páginas» a 34 pt nao cabe
+//    numa linha em iPhone de 375 pt e cortaria em «Acrescentar págin…». A
+//    barra fixa no topo diz o mesmo sem cortar.
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Linking, Platform,
@@ -21,7 +29,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { acrescentarFotos, enviarFotos, fraseDoErro, type ArquivoLocal } from '@/lib/api';
-import { tipo, espaco, raio, useTema, useSistema, type Paleta } from '@/lib/theme';
+import {
+  tipo, espaco, raio, useTema, useSistema, useVisual, estiloTitulo, type Paleta, type Visual,
+} from '@/lib/theme';
 import { Toque } from '@/components/Toque';
 import {
   BarraTopo, Botao, BotaoVidro, Celula, Secao, Simbolo, ALTURA_BARRA,
@@ -54,7 +64,8 @@ async function reduzir(f: Foto): Promise<Foto> {
 export default function Fotos() {
   const c = useTema();
   const sis = useSistema();
-  const estilos = useMemo(() => criarEstilos(c), [c]);
+  const v = useVisual();
+  const estilos = useMemo(() => criarEstilos(c, v), [c, v]);
   const ins = useSafeAreaInsets();
   const qc = useQueryClient();
   const { docId, origem, livro } = useLocalSearchParams<{ docId?: string; origem?: string; livro?: string }>();
@@ -178,6 +189,7 @@ export default function Fotos() {
                       onChangeText={setTitulo}
                       placeholder="Opcional"
                       placeholderTextColor={c.rotulo3}
+                      selectionColor={v.acento}
                       maxLength={200}
                       style={estilos.campo}
                       accessibilityLabel="Título do livro, opcional"
@@ -219,7 +231,7 @@ export default function Fotos() {
         <View style={estilos.rodape}>
           {ocupado ? (
             <View style={estilos.andamento} accessibilityLiveRegion="polite">
-              <ActivityIndicator color={c.rotulo3} size="small" />
+              <ActivityIndicator color={v.acento} size="small" />
               <Text style={estilos.andamentoTexto}>{ocupado}</Text>
             </View>
           ) : null}
@@ -243,7 +255,7 @@ export default function Fotos() {
   );
 }
 
-const criarEstilos = (c: Paleta) => StyleSheet.create({
+const criarEstilos = (c: Paleta, v: Visual) => StyleSheet.create({
   tela: { flex: 1, backgroundColor: c.fundo },
   lista: { paddingHorizontal: espaco.padrao, paddingBottom: espaco.heroi, gap: espaco.pequeno },
   colunas: { gap: espaco.pequeno },
@@ -254,9 +266,10 @@ const criarEstilos = (c: Paleta) => StyleSheet.create({
     paddingHorizontal: espaco.padrao, marginTop: -espaco.padrao, marginBottom: espaco.pequeno,
   },
   vazio: { alignItems: 'center', gap: espaco.medio, paddingVertical: espaco.secao },
-  vazioTexto: { ...tipo.subtitulo, color: c.rotulo2, textAlign: 'center' },
+  vazioTexto: { ...tipo.chamada, ...estiloTitulo(v), color: c.rotulo2, textAlign: 'center' },
   miniatura: {
-    flex: 1 / 3, aspectRatio: 0.75, borderRadius: raio.pequeno, overflow: 'hidden',
+    // o canto acompanha o do tema (Vidro mais redondo, Papel mais seco)
+    flex: 1 / 3, aspectRatio: 0.75, borderRadius: Math.round(v.raioCartao * 0.45), overflow: 'hidden',
     backgroundColor: c.preench, borderWidth: StyleSheet.hairlineWidth,
   },
   miniaturaImagem: { width: '100%', height: '100%' },

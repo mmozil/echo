@@ -31,6 +31,9 @@ const DOC = 'M6 2.5h8l4 4V21.5H6z M14 2.5v4h4';
 const DESENHOS: Partial<Record<NomeSimbolo, Desenho>> = {
   plus: S('M12 5v14M5 12h14'),
   xmark: S('M6.5 6.5l11 11M17.5 6.5l-11 11'),
+  house: S('M3.5 11 12 4l8.5 7 M6 9.5V20h4.5v-5.5h3V20H18V9.5'),
+  'house.fill': F('M12 3.2 2.6 11h2.9v9.5h5v-5.8h3v5.8h5V11h2.9z'),
+  'person.fill': F('M12 12a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4z M3.8 20.5c.6-4 4-6.6 8.2-6.6s7.6 2.6 8.2 6.6z'),
   'chevron.left': S('M15 5l-7 7 7 7'),
   'chevron.right': S('M9 5l7 7-7 7'),
   'chevron.down': S('M5 9l7 7 7-7'),

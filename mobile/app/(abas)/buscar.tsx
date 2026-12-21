@@ -12,6 +12,10 @@
 // 21/12/2026 — virou ABA (o «search tab» do iOS 26, o circulo a' direita da
 // barra de abas). Campo de busca do iOS e os achados agrupados POR LIVRO, com
 // o termo destacado dentro do trecho.
+//
+// 21/12/2026 — o termo achado e o cursor do campo saem na cor do TEMA (lilas
+// no Vidro, terracota no Papel, ambar na Noite); o titulo do vazio usa a
+// serifa no Papel.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, TextInput, View,
@@ -21,8 +25,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { listDocuments, buscarNoLivro, type Achado, type DocSummary } from '@/lib/api';
-import { tipo, espaco, raio, useTema, useAcento, acentoSuave, type Paleta } from '@/lib/theme';
-import { useEspacoDaBarra } from '@/components/BarraAbas';
+import {
+  tipo, espaco, raio, useTema, useVisual, acentoSuave, estiloTitulo, type Paleta, type Visual,
+} from '@/lib/theme';
+import { useEspacoDaBarra } from '@/lib/abas';
 import {
   BarraTopo, Celula, Secao, Simbolo, TituloGrande, useRolagem, ALTURA_BARRA,
 } from '@/components/ios';
@@ -32,8 +38,8 @@ type Grupo = { docId: string; titulo: string; achados: Linha[] };
 
 export default function Buscar() {
   const c = useTema();
-  const ac = useAcento();
-  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const v = useVisual();
+  const estilos = useMemo(() => criarEstilos(c, v), [c, v]);
   const ins = useSafeAreaInsets();
   const espacoBarra = useEspacoDaBarra();
   const { y, onScroll } = useRolagem();
@@ -125,12 +131,14 @@ export default function Buscar() {
                 autoCorrect={false}
                 returnKeyType="search"
                 clearButtonMode="never"
+                selectionColor={v.acento}
                 accessibilityLabel="O que procurar nos livros"
                 style={estilos.campo}
               />
-              {buscando ? <ActivityIndicator color={c.rotulo3} size="small" />
+              {buscando ? <ActivityIndicator color={v.acento} size="small" />
                 : termo ? (
-                  <Pressable onPress={() => setTermo('')} hitSlop={12}
+                  // 17 de desenho + 14 de folga de cada lado = 45 de alvo
+                  <Pressable onPress={() => setTermo('')} hitSlop={14}
                     accessibilityRole="button" accessibilityLabel="Limpar a busca">
                     <Simbolo nome="xmark.circle.fill" tamanho={17} cor={c.rotulo3} />
                   </Pressable>
@@ -205,8 +213,8 @@ function Vazio({ simbolo, titulo, texto }: {
   simbolo: 'magnifyingglass' | 'doc.text'; titulo: string; texto: string;
 }) {
   const c = useTema();
-  const ac = useAcento();
-  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const v = useVisual();
+  const estilos = useMemo(() => criarEstilos(c, v), [c, v]);
   return (
     <View style={estilos.vazio}>
       <Simbolo nome={simbolo} tamanho={48} cor={c.rotulo3} />
@@ -216,7 +224,7 @@ function Vazio({ simbolo, titulo, texto }: {
   );
 }
 
-const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
+const criarEstilos = (c: Paleta, v: Visual) => StyleSheet.create({
   tela: { flex: 1, backgroundColor: c.fundo },
   lista: { paddingHorizontal: espaco.padrao },
 
@@ -235,9 +243,12 @@ const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
   contagem: { ...tipo.nota, color: c.rotulo2, marginTop: -espaco.padrao, marginBottom: espaco.ar },
 
   trecho: { ...tipo.subtitulo, color: c.rotulo2, marginTop: 2 },
-  marca: { color: c.rotulo, fontWeight: '600', backgroundColor: acentoSuave(ac, 0.18) },
+  // O achado na cor do tema, sobre um fundo bem leve dela: le como marca-texto.
+  marca: { color: v.acento, fontWeight: '700', backgroundColor: acentoSuave(v.acento, 0.14) },
 
   vazio: { alignItems: 'center', paddingTop: espaco.secao, paddingHorizontal: espaco.padrao, gap: espaco.medio },
-  vazioTitulo: { ...tipo.titulo2, color: c.rotulo, textAlign: 'center', marginTop: espaco.pequeno },
+  vazioTitulo: {
+    ...tipo.titulo2, ...estiloTitulo(v), color: c.rotulo, textAlign: 'center', marginTop: espaco.pequeno,
+  },
   vazioTexto: { ...tipo.subtitulo, color: c.rotulo2, textAlign: 'center' },
 });

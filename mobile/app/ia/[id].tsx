@@ -15,6 +15,10 @@
 // de escopo da busca do iOS; os «links» sublinhados viraram botões em
 // cápsula; e o quiz é uma lista agrupada com o ✓ verde e o ✕ vermelho do
 // sistema no lugar das caixas de borda colorida.
+//
+// 21/12/2026 — os três temas (Vidro, Papel, Noite): cartões no raio do tema,
+// com sombra curta nos claros; o acento do tema nos estados vazios e no
+// balão da pessoa; e, no Papel, os títulos em serifa (Newsreader).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView,
@@ -31,7 +35,10 @@ import {
 import {
   tocarAvulso, tocandoAvulso, pararAvulso, avulsoAtual, avulsoNaFila, play as tpPlay, pause as tpPause, seekTo as tpSeek,
 } from '@/lib/player';
-import { tipo, espaco, raio, perigo, useTema, useAcento, useSistema, type Paleta } from '@/lib/theme';
+import {
+  tipo, espaco, raio, perigo, useTema, useAcento, useSistema, useVisual, estiloTitulo, acentoSuave,
+  type Paleta, type Visual,
+} from '@/lib/theme';
 import { Toque } from '@/components/Toque';
 import { BotaoVidro, Botao, Segmentado, Secao, Celula, Simbolo, type NomeSimbolo } from '@/components/ios';
 
@@ -56,10 +63,6 @@ const SIMBOLO_DO_TIPO: Record<TipoIa, NomeSimbolo> = {
   podcast: 'headphones',
 };
 
-// Texto e símbolo sobre o preenchimento do acento: branco nos dois modos,
-// como o rótulo de um botão preenchido do iOS (o original já usava 'white').
-const SOBRE_ACENTO = 'white';
-
 const minutos = (ms?: number) => {
   if (!ms) return '';
   const m = Math.round(ms / 60000);
@@ -69,7 +72,8 @@ const minutos = (ms?: number) => {
 export default function Ia() {
   const c = useTema();
   const ac = useAcento();
-  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const v = useVisual();
+  const estilos = useMemo(() => criarEstilos(c, ac, v), [c, ac, v]);
   const ins = useSafeAreaInsets();
   const { id, titulo, capitulo, ini, fim } = useLocalSearchParams<{
     id: string; titulo?: string; capitulo?: string; ini?: string; fim?: string;
@@ -103,7 +107,9 @@ export default function Ia() {
 
       {status && !status.ligada ? (
         <View style={estilos.desligada}>
-          <Simbolo nome="sparkles" tamanho={28} cor={c.rotulo3} />
+          <View style={[estilos.vazioIcone, estilos.vazioIconeNeutro]}>
+            <Simbolo nome="sparkles" tamanho={28} cor={c.rotulo2} />
+          </View>
           <Text style={estilos.desligadaTitulo}>A IA ainda não está ligada</Text>
           <Text style={estilos.desligadaTexto}>
             Resumo, perguntas, quiz e podcast funcionam assim que a chave da IA for configurada no
@@ -149,7 +155,8 @@ function Gerado({ docId, tipoIa, escopo, tituloLivro }: {
 }) {
   const c = useTema();
   const ac = useAcento();
-  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const v = useVisual();
+  const estilos = useMemo(() => criarEstilos(c, ac, v), [c, ac, v]);
   const qc = useQueryClient();
   const chave = ['ia', docId, tipoIa, escopo];
   const [pedindo, setPedindo] = useState(false);
@@ -183,7 +190,9 @@ function Gerado({ docId, tipoIa, escopo, tituloLivro }: {
   if (error) {
     return (
       <View style={estilos.centro}>
-        <Simbolo nome="exclamationmark.triangle.fill" tamanho={36} cor={c.rotulo3} />
+        <View style={[estilos.vazioIcone, estilos.vazioIconeNeutro]}>
+          <Simbolo nome="exclamationmark.triangle.fill" tamanho={30} cor={c.rotulo2} />
+        </View>
         <Text style={estilos.aviso}>{fraseDoErro(error)}</Text>
       </View>
     );
@@ -193,8 +202,12 @@ function Gerado({ docId, tipoIa, escopo, tituloLivro }: {
   if (st === 'vazio' || st === 'erro') {
     return (
       <View style={estilos.centro}>
-        <Simbolo nome={st === 'erro' ? 'exclamationmark.triangle.fill' : SIMBOLO_DO_TIPO[tipoIa]}
-          tamanho={44} cor={st === 'erro' ? perigo : c.rotulo3} />
+        {/* O símbolo do que vai nascer ali, no círculo tingido do acento —
+            o estado vazio do iOS. No erro, o vermelho do sistema. */}
+        <View style={[estilos.vazioIcone, st === 'erro' && estilos.vazioIconeErro]}>
+          <Simbolo nome={st === 'erro' ? 'exclamationmark.triangle.fill' : SIMBOLO_DO_TIPO[tipoIa]}
+            tamanho={30} cor={st === 'erro' ? perigo : ac} />
+        </View>
         {st === 'erro' ? <Text style={[estilos.aviso, { color: perigo }]}>{data?.erro || 'Não deu certo.'}</Text> : (
           <Text style={estilos.aviso}>
             {tipoIa === 'resumo' ? 'A ideia central e os pontos principais, com as páginas.'
@@ -242,7 +255,8 @@ function Gerado({ docId, tipoIa, escopo, tituloLivro }: {
 function Markdown({ texto }: { texto: string }) {
   const c = useTema();
   const ac = useAcento();
-  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const v = useVisual();
+  const estilos = useMemo(() => criarEstilos(c, ac, v), [c, ac, v]);
   const linhas = texto.replace(/\r/g, '').split('\n');
 
   const inline = (t: string, k: string) =>
@@ -281,7 +295,8 @@ function Quiz({ perguntas }: { perguntas: PerguntaQuiz[] }) {
   const c = useTema();
   const ac = useAcento();
   const sis = useSistema();
-  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const v = useVisual();
+  const estilos = useMemo(() => criarEstilos(c, ac, v), [c, ac, v]);
   const [respostas, setRespostas] = useState<Record<number, number>>({});
   const feitas = Object.keys(respostas).length;
   const acertos = perguntas.filter((p, i) => respostas[i] === p.correta).length;
@@ -340,7 +355,8 @@ function Podcast({ docId, escopo, dados, tituloLivro }: {
 }) {
   const c = useTema();
   const ac = useAcento();
-  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const v = useVisual();
+  const estilos = useMemo(() => criarEstilos(c, ac, v), [c, ac, v]);
   const estado = usePlaybackState();
   const progresso = useProgress(1000);
   const url = podcastUrl(docId, escopo);
@@ -378,7 +394,7 @@ function Podcast({ docId, escopo, dados, tituloLivro }: {
       <View style={estilos.cartao}>
         <View style={estilos.podcastCabeca}>
           <View style={[estilos.podcastIcone, { backgroundColor: ac }]}>
-            <Simbolo nome="headphones" tamanho={22} cor={SOBRE_ACENTO} peso="semibold" />
+            <Simbolo nome="headphones" tamanho={22} cor={v.sobreAcento} peso="semibold" />
           </View>
           <View style={estilos.podcastTextos}>
             <Text style={estilos.podcastTitulo} numberOfLines={3}>{dados.titulo || 'Podcast'}</Text>
@@ -411,7 +427,8 @@ function Podcast({ docId, escopo, dados, tituloLivro }: {
 function Perguntar({ docId, escopo }: { docId: string; escopo: string }) {
   const c = useTema();
   const ac = useAcento();
-  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const v = useVisual();
+  const estilos = useMemo(() => criarEstilos(c, ac, v), [c, ac, v]);
   const [pergunta, setPergunta] = useState('');
   const [conversa, setConversa] = useState<Array<{ pergunta: string; erro?: boolean } & Partial<RespostaIa>>>([]);
   const [esperando, setEsperando] = useState(false);
@@ -446,7 +463,9 @@ function Perguntar({ docId, escopo }: { docId: string; escopo: string }) {
         onContentSizeChange={() => rolagem.current?.scrollToEnd({ animated: true })}>
         {!conversa.length ? (
           <View style={estilos.perguntarVazio}>
-            <Simbolo nome="questionmark.bubble" tamanho={44} cor={c.rotulo3} />
+            <View style={estilos.vazioIcone}>
+              <Simbolo nome="questionmark.bubble" tamanho={30} cor={ac} />
+            </View>
             <Text style={estilos.aviso}>
               Pergunte qualquer coisa sobre o livro. A resposta vem do texto, com as páginas de onde saiu.
             </Text>
@@ -493,7 +512,13 @@ function Perguntar({ docId, escopo }: { docId: string; escopo: string }) {
   );
 }
 
-const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
+// Sombra curta dos cartões nos temas claros; na Noite o cartão já se separa
+// do fundo pelo tom, e sombra sobre preto não aparece.
+const sombraDoCartao = (c: Paleta, v: Visual) => (v.escuro ? {} : {
+  shadowColor: c.sombra, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 1,
+});
+
+const criarEstilos = (c: Paleta, ac: string, v: Visual) => StyleSheet.create({
   tela: { flex: 1, backgroundColor: c.fundo },
   preenche: { flex: 1 },
   topo: {
@@ -502,14 +527,15 @@ const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
   },
   topoLado: { width: 44 },
   topoCentro: { flex: 1, minWidth: 0, alignItems: 'center' },
-  topoTitulo: { ...tipo.destaque, color: c.rotulo },
+  // No Papel, os títulos em serifa (sem `fontWeight` junto: ver estiloTitulo).
+  topoTitulo: { ...tipo.destaque, ...estiloTitulo(v), color: c.rotulo },
   topoSub: { ...tipo.legenda, color: c.rotulo2, marginTop: 1 },
 
   desligada: {
-    margin: espaco.padrao, padding: espaco.ar, borderRadius: raio.cartao,
-    backgroundColor: c.celula, gap: espaco.pequeno, alignItems: 'center',
+    margin: espaco.padrao, padding: espaco.ar, borderRadius: v.raioCartao,
+    backgroundColor: c.celula, gap: espaco.pequeno, alignItems: 'center', ...sombraDoCartao(c, v),
   },
-  desligadaTitulo: { ...tipo.destaque, color: c.rotulo, textAlign: 'center' },
+  desligadaTitulo: { ...tipo.titulo3, ...estiloTitulo(v), color: c.rotulo, textAlign: 'center' },
   desligadaTexto: { ...tipo.subtitulo, color: c.rotulo2, textAlign: 'center' },
 
   controles: { paddingHorizontal: espaco.padrao, paddingTop: espaco.pequeno, paddingBottom: espaco.medio, gap: espaco.pequeno },
@@ -517,32 +543,43 @@ const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
 
   centro: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: espaco.secao, gap: espaco.padrao },
   aviso: { ...tipo.subtitulo, color: c.rotulo2, textAlign: 'center' },
+  // Estado vazio: o símbolo num círculo tingido do acento (72 pt, só enfeite).
+  vazioIcone: {
+    width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: acentoSuave(ac, 0.12),
+  },
+  vazioIconeNeutro: { backgroundColor: c.preench },
+  vazioIconeErro: { backgroundColor: acentoSuave(perigo, 0.12) },
   avisoPequeno: { ...tipo.nota, color: c.rotulo2 },
   conteudo: { padding: espaco.padrao, paddingBottom: espaco.heroi, gap: espaco.padrao },
 
-  // Cartão branco sobre o cinza: o resumo, o podcast e o roteiro.
-  cartao: { backgroundColor: c.celula, borderRadius: raio.cartao, padding: espaco.padrao, gap: espaco.medio },
+  // Cartão sobre o fundo: o resumo, o podcast e o roteiro — no raio do tema
+  // (o mesmo do texto no leitor) e com a sombra curta nos temas claros.
+  cartao: {
+    backgroundColor: c.celula, borderRadius: v.raioCartao, padding: 20, gap: espaco.medio,
+    ...sombraDoCartao(c, v),
+  },
 
   md: { gap: espaco.pequeno },
   negrito: { fontWeight: '700' },
-  mdTitulo: { ...tipo.titulo3, color: c.rotulo, marginTop: espaco.pequeno },
+  mdTitulo: { ...tipo.titulo3, ...estiloTitulo(v), color: c.rotulo, marginTop: espaco.pequeno },
   mdTexto: { ...tipo.chamada, color: c.rotulo, flex: 1 },
   mdItem: { flexDirection: 'row', gap: espaco.pequeno },
   mdMarca: { ...tipo.chamada, color: c.rotulo2, minWidth: 16 },
 
   quizPergunta: {
-    ...tipo.destaque, color: c.rotulo,
+    ...tipo.destaque, ...estiloTitulo(v), color: c.rotulo,
     paddingHorizontal: espaco.micro, marginBottom: espaco.pequeno,
   },
   quizGrupo: { marginBottom: espaco.ar },
   quizRefazer: { marginTop: espaco.medio },
-  placar: { ...tipo.titulo3, color: c.rotulo, textAlign: 'center' },
+  placar: { ...tipo.titulo3, ...estiloTitulo(v), color: c.rotulo, textAlign: 'center' },
 
   podcast: { gap: espaco.padrao },
   podcastCabeca: { flexDirection: 'row', alignItems: 'center', gap: espaco.medio },
   podcastIcone: { width: 48, height: 48, borderRadius: raio.medio, alignItems: 'center', justifyContent: 'center' },
   podcastTextos: { flex: 1, minWidth: 0, gap: 2 },
-  podcastTitulo: { ...tipo.destaque, color: c.rotulo },
+  podcastTitulo: { ...tipo.destaque, ...estiloTitulo(v), color: c.rotulo },
 
   perguntarVazio: { alignItems: 'center', gap: espaco.medio, paddingTop: espaco.secao, paddingHorizontal: espaco.padrao },
   troca: { gap: espaco.pequeno },
@@ -550,7 +587,8 @@ const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
     alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: ac, borderRadius: raio.grande,
     paddingHorizontal: espaco.padrao, paddingVertical: espaco.pequeno,
   },
-  balaoEuTexto: { ...tipo.corpo, color: SOBRE_ACENTO },
+  // Texto sobre o acento na cor que o tema manda (branco; preto no âmbar).
+  balaoEuTexto: { ...tipo.corpo, color: v.sobreAcento },
   balaoIa: {
     alignSelf: 'stretch', backgroundColor: c.celula, borderRadius: raio.grande,
     padding: espaco.medio, gap: espaco.pequeno,

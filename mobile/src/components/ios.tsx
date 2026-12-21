@@ -16,7 +16,7 @@
 //   Capa         capa de livro: quina de 4 pt, filete e sombra curta
 import { Children, cloneElement, isValidElement, useState } from 'react';
 import {
-  ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, useColorScheme,
+  ActivityIndicator, Platform, Pressable, StyleSheet, Text, View,
   type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import Animated, {
@@ -30,7 +30,7 @@ import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import SegmentedControl from '@react-native-segmented-control/segmented-control';
 import {
-  tipo, espaco, raio, perigo, useTema, useAcento, acentoSuave,
+  tipo, espaco, raio, perigo, useTema, useAcento, acentoSuave, useVisual, corDaCapa, estiloTitulo, FONTES,
 } from '@/lib/theme';
 import { Simbolo, type NomeSimbolo } from './Simbolo';
 import { Toque } from './Toque';
@@ -55,9 +55,11 @@ export function BotaoVidro({
   children?: React.ReactNode;
 }) {
   const c = useTema();
-  const escuro = useColorScheme() === 'dark';
+  const v = useVisual();
+  const escuro = v.escuro;
   const r = tamanho / 2;
-  const corGlifo = tom ? '#FFFFFF' : c.rotulo;
+  // Sobre o acento da Noite (âmbar), glifo preto: branco ali fica a 2,1:1.
+  const corGlifo = tom ? (tom === v.acento ? v.sobreAcento : '#FFFFFF') : c.rotulo;
   return (
     <Toque
       rotulo={rotulo}
@@ -121,12 +123,13 @@ export function Botao({
 }) {
   const c = useTema();
   const ac = useAcento();
+  const v = useVisual();
   const base = destrutivo ? perigo : ac;
   const fundo = variante === 'preenchido' ? base
     : variante === 'tingido' ? acentoSuave(base, 0.15)
     : variante === 'cinza' ? c.preench2
     : 'transparent';
-  const corTexto = variante === 'preenchido' ? '#FFFFFF' : base;
+  const corTexto = variante === 'preenchido' ? (destrutivo ? '#FFFFFF' : v.sobreAcento) : base;
   const altura = ALTURA[tamanho];
   const texto: TextStyle = tamanho === 'grande' ? e.botaoTextoG : tamanho === 'medio' ? e.botaoTextoM : e.botaoTextoP;
   const morto = desabilitado || carregando;
@@ -293,7 +296,7 @@ export function Segmentado({ valores, indice, aoMudar, estilo }: {
   aoMudar: (i: number) => void;
   estilo?: StyleProp<ViewStyle>;
 }) {
-  const escuro = useColorScheme() === 'dark';
+  const escuro = useVisual().escuro;
   return (
     <SegmentedControl
       values={valores}
@@ -324,7 +327,7 @@ export function useRolagem() {
 const BlurAnimado = Animated.createAnimatedComponent(BlurView);
 export const ALTURA_BARRA = 52;
 
-export function BarraTopo({ titulo, rolagem, limiar = 44, esquerda, direita, sempre = false }: {
+export function BarraTopo({ titulo, rolagem, limiar = 44, esquerda, direita, sempre = false, recuoTopo }: {
   titulo?: string;
   rolagem?: SharedValue<number>;
   /** Quantos pontos de rolagem ate' a barra ficar inteira. */
@@ -333,9 +336,11 @@ export function BarraTopo({ titulo, rolagem, limiar = 44, esquerda, direita, sem
   direita?: React.ReactNode;
   /** Titulo e fundo sempre visiveis (telas sem titulo grande). */
   sempre?: boolean;
+  /** Dentro de uma folha (modal) do iOS a barra de status fica FORA: sem recuo. */
+  recuoTopo?: number;
 }) {
   const c = useTema();
-  const escuro = useColorScheme() === 'dark';
+  const escuro = useVisual().escuro;
   const ins = useSafeAreaInsets();
   const zero = useSharedValue(sempre ? limiar : 0);
   const fonte = rolagem ?? zero;
@@ -348,7 +353,7 @@ export function BarraTopo({ titulo, rolagem, limiar = 44, esquerda, direita, sem
   }));
 
   return (
-    <View style={[e.barra, { paddingTop: ins.top }]} pointerEvents="box-none">
+    <View style={[e.barra, { paddingTop: recuoTopo ?? ins.top }]} pointerEvents="box-none">
       {/* 🚨 So' no iOS: la' a intensidade anima de 0 a 80. Fora dele a
           animacao nao chega ao desfoque, que ficava ligado com a tela parada. */}
       {Platform.OS === 'ios' ? (
@@ -377,58 +382,171 @@ export function BarraTopo({ titulo, rolagem, limiar = 44, esquerda, direita, sem
   );
 }
 
-/** O titulo de 34 pt que abre as telas-raiz. Vai DENTRO da lista, e rola. */
-export function TituloGrande({ children, sub }: { children: string; sub?: string }) {
+/** O titulo de 34 pt que abre as telas-raiz. Vai DENTRO da lista, e rola.
+ *  `direita`: o avatar da conta (e o «+»), na linha do titulo — como no
+ *  Music, no Podcasts e na App Store. `sobre`: a linha pequena de cima
+ *  («Boa tarde»). No Papel, o titulo e' serifado. */
+export function TituloGrande({ children, sub, sobre, direita }: {
+  children: string; sub?: string; sobre?: string; direita?: React.ReactNode;
+}) {
   const c = useTema();
+  const v = useVisual();
   return (
     <View style={e.tituloGrandeCaixa}>
-      <Text style={[e.tituloGrande, { color: c.rotulo }]} accessibilityRole="header">{children}</Text>
+      {sobre ? <Text style={[e.tituloGrandeSobre, { color: c.rotulo2 }]}>{sobre}</Text> : null}
+      <View style={e.tituloGrandeLinha}>
+        <Text numberOfLines={1} style={[e.tituloGrande, { color: c.rotulo }, estiloTitulo(v), e.tituloGrandeTexto]}
+          accessibilityRole="header">{children}</Text>
+        {direita ? <View style={e.tituloGrandeDireita}>{direita}</View> : null}
+      </View>
       {sub ? <Text style={[e.tituloGrandeSub, { color: c.rotulo2 }]}>{sub}</Text> : null}
     </View>
   );
 }
 
-// ── Capa de livro ─────────────────────────────────────────────────────────
-// Como na Apple Books: quina de 4 pt, filete fino (pagina branca sobre fundo
-// claro some sem ele) e sombra curta. Sem capa, uma capa GERADA com a cor
-// tirada do titulo — sempre a mesma para o mesmo livro.
-const CAPAS_GERADAS: Array<[string, string]> = [
-  ['#5E5CE6', '#3634A3'], ['#FF9F0A', '#C93400'], ['#30B0C7', '#0071A4'], ['#34C759', '#248A3D'],
-  ['#FF375F', '#A20834'], ['#AC8E68', '#7F6545'], ['#8E8E93', '#48484A'], ['#BF5AF2', '#8944AB'],
-];
-function corDoTitulo(t: string): [string, string] {
-  let h = 0;
-  for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0;
-  return CAPAS_GERADAS[h % CAPAS_GERADAS.length];
+// ── Avatar da conta ───────────────────────────────────────────────────────
+// O lugar dos ajustes no iPhone: o retrato da conta no canto do titulo
+// (Music, Podcasts, App Store, Fotos). Sem foto, as iniciais num circulo
+// cinza em degrade — o desenho do Contatos.
+export function Avatar({ nome, onPress, tamanho = 36 }: {
+  nome?: string;
+  /** Sem `onPress`, so' o retrato (o topo da propria Conta). */
+  onPress?: () => void;
+  tamanho?: number;
+}) {
+  const iniciais = (nome || '').trim().split(/\s+/).filter(Boolean)
+    .map(p => p[0]).filter((_, i, a) => i === 0 || i === a.length - 1).join('').toUpperCase();
+  const retrato = (
+    <LinearGradient colors={['#A5A9B3', '#858993']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }}
+      style={{ width: tamanho, height: tamanho, borderRadius: tamanho / 2, alignItems: 'center', justifyContent: 'center' }}>
+      {iniciais ? (
+        <Text style={[e.avatarTexto, tamanho >= 56 && e.avatarTextoGrande]}>{iniciais}</Text>
+      ) : (
+        <Simbolo nome="person.fill" tamanho={tamanho * 0.5} cor="#FFFFFF" />
+      )}
+    </LinearGradient>
+  );
+  if (!onPress) return <View accessible={false}>{retrato}</View>;
+  return (
+    <Toque
+      rotulo="Conta e ajustes"
+      dica="Aparência, voz da leitura e sair"
+      onPress={onPress}
+      escala={0.9}
+      vibrar
+      style={e.avatarAlvo}
+    >
+      {retrato}
+    </Toque>
+  );
 }
 
-export function Capa({ url, titulo, largura, proporcao = 0.7, sem = false, estilo, children }: {
+// ── Capa de livro ─────────────────────────────────────────────────────────
+// 🚨 21/12/2026 — a «capa» era a 1ª pagina do PDF: folha branca com letra
+//    miuda. A biblioteca virava uma grade de papel em branco, e foi o que
+//    mais pesou no «esta' feio». Agora so' vai a imagem quando ela E' uma
+//    capa (`temCapaDeLivro`); o resto ganha capa DESENHADA, no estilo do
+//    tema, com a cor tirada do titulo — sempre a mesma para o mesmo livro.
+//   · Vidro: bloco de cor viva com circulos e o titulo em negrito.
+//   · Papel e Noite: capa de livro — moldura fina, titulo em serifa italica
+//     e o autor em versalete.
+// Tamanho do titulo sai da LARGURA da capa, preso a' escala do iOS.
+const ESCALA_CAPA: Array<[number, number, number]> = [
+  // [largura minima, fonte, entrelinha]
+  [170, 20, 25], [140, 17, 22], [110, 15, 20], [86, 13, 18], [60, 12, 16], [0, 11, 13],
+];
+const medidaCapa = (w: number) => ESCALA_CAPA.find(([min]) => w >= min) ?? ESCALA_CAPA[ESCALA_CAPA.length - 1];
+
+export function Capa({ url, titulo, autor, largura, proporcao = 0.7, sem = false, mudo = false, estilo, children }: {
   url?: string | { uri: string; headers?: Record<string, string> };
   titulo: string;
+  autor?: string;
   largura?: number;
   proporcao?: number;
-  /** Força a capa gerada (livro ainda sem capa no servidor). */
+  /** Força a capa desenhada (sem capa no servidor, ou a 1ª pagina nao e' capa). */
   sem?: boolean;
+  /** So' a cor, sem o titulo desenhado — por baixo de um aviso («Preparando»). */
+  mudo?: boolean;
   estilo?: StyleProp<ViewStyle>;
   children?: React.ReactNode;
 }) {
   const c = useTema();
+  const v = useVisual();
   const [falhou, setFalhou] = useState(false);
+  const [w, setW] = useState(largura ?? 0);
   const gerada = sem || falhou || !url;
-  const [de, ate] = corDoTitulo(titulo);
+  const r = v.capa === 'grafica' ? raio.capaGrafica : raio.capa;
   return (
-    <View style={[e.capa, { aspectRatio: proporcao, shadowColor: c.sombra }, largura != null && { width: largura }, estilo]}>
-      <View style={[e.capaMiolo, { borderColor: c.separador }]}>
+    <View
+      onLayout={largura == null ? (ev) => setW(ev.nativeEvent.layout.width) : undefined}
+      style={[e.capa, { aspectRatio: proporcao, shadowColor: c.sombra, borderRadius: r },
+        largura != null && { width: largura }, estilo]}
+    >
+      <View style={[e.capaMiolo, { borderRadius: r, borderColor: gerada ? 'transparent' : c.separador }]}>
         {gerada ? (
-          <LinearGradient colors={[de, ate]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={e.capaGerada}>
-            <Text numberOfLines={5} style={e.capaGeradaTexto}>{titulo}</Text>
-          </LinearGradient>
+          v.capa === 'grafica'
+            ? <CapaGrafica titulo={titulo} largura={largura ?? w} mudo={mudo} />
+            : <CapaLivro titulo={titulo} autor={autor} largura={largura ?? w} mudo={mudo} />
         ) : (
           <Image source={url as any} style={e.capaImagem} contentFit="cover" transition={200}
             onError={() => setFalhou(true)} />
         )}
         {children}
       </View>
+    </View>
+  );
+}
+
+function CapaGrafica({ titulo, largura, mudo }: { titulo: string; largura: number; mudo?: boolean }) {
+  const cor = corDaCapa(titulo, 'grafica');
+  const [, fonte, linha] = medidaCapa(largura);
+  const w = Math.max(largura, 1);
+  // Miniatura (a do mini player) nao tem como ler titulo: fica so' a cor.
+  const legivel = largura >= 44 && !mudo;
+  return (
+    <View style={[e.capaGerada, { backgroundColor: cor.fundo, padding: Math.max(6, w * 0.09) }]}>
+      <View pointerEvents="none" style={{
+        position: 'absolute', width: w * 0.95, height: w * 0.95, borderRadius: w,
+        top: -w * 0.28, right: -w * 0.34, backgroundColor: cor.enfeite, opacity: 0.55,
+      }} />
+      <View pointerEvents="none" style={{
+        position: 'absolute', width: w * 0.42, height: w * 0.42, borderRadius: w,
+        top: w * 0.42, right: w * 0.12, backgroundColor: '#FFFFFF', opacity: 0.16,
+      }} />
+      {legivel ? (
+        <Text numberOfLines={4} style={[e.capaGraficaTexto, { fontSize: fonte, lineHeight: linha, color: cor.texto }]}>
+          {titulo}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function CapaLivro({ titulo, autor, largura, mudo }: { titulo: string; autor?: string; largura: number; mudo?: boolean }) {
+  const cor = corDaCapa(titulo, 'livro');
+  const [, fonte, linha] = medidaCapa(largura);
+  const w = Math.max(largura, 1);
+  const legivel = largura >= 44 && !mudo;
+  const moldura = Math.max(4, w * 0.06);
+  return (
+    <View style={[e.capaGerada, e.capaLivro, { backgroundColor: cor.fundo, padding: moldura * 2 }]}>
+      <View pointerEvents="none" style={{
+        position: 'absolute', top: moldura, left: moldura, right: moldura, bottom: moldura,
+        borderWidth: 1, borderColor: cor.enfeite, opacity: 0.45, borderRadius: 2,
+      }} />
+      {legivel ? (
+        <>
+          <Text numberOfLines={5} style={[e.capaLivroTitulo, {
+            fontSize: fonte, lineHeight: linha + 1, color: cor.texto, fontFamily: FONTES.serifItalico,
+          }]}>{titulo}</Text>
+          {autor && largura >= 86 ? (
+            <>
+              <View style={[e.capaLivroFio, { backgroundColor: cor.enfeite }]} />
+              <Text numberOfLines={2} style={[e.capaLivroAutor, { color: cor.enfeite }]}>{autor}</Text>
+            </>
+          ) : null}
+        </>
+      ) : null}
     </View>
   );
 }
@@ -486,8 +604,16 @@ const e = StyleSheet.create({
   barraMeio: { flex: 1 },
 
   tituloGrandeCaixa: { paddingTop: espaco.micro, paddingBottom: espaco.padrao },
+  tituloGrandeSobre: { ...tipo.subtitulo, fontWeight: '600' },
+  tituloGrandeLinha: { flexDirection: 'row', alignItems: 'center', gap: espaco.pequeno },
   tituloGrande: { ...tipo.tituloGrande },
+  tituloGrandeTexto: { flex: 1, minWidth: 0 },
+  tituloGrandeDireita: { flexDirection: 'row', alignItems: 'center', gap: espaco.pequeno },
   tituloGrandeSub: { ...tipo.subtitulo, marginTop: 2 },
+
+  avatarAlvo: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  avatarTexto: { ...tipo.subtitulo, fontWeight: '700', color: '#FFFFFF' },
+  avatarTextoGrande: { ...tipo.titulo2, color: '#FFFFFF' },
 
   capa: {
     borderRadius: raio.capa,
@@ -498,6 +624,10 @@ const e = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   capaImagem: { width: '100%', height: '100%', backgroundColor: '#FFFFFF' },
-  capaGerada: { flex: 1, padding: espaco.medio, justifyContent: 'flex-end' },
-  capaGeradaTexto: { ...tipo.subtitulo, fontWeight: '700', color: '#FFFFFF' },
+  capaGerada: { flex: 1, justifyContent: 'flex-end', overflow: 'hidden' },
+  capaGraficaTexto: { fontWeight: '800', letterSpacing: -0.2 },
+  capaLivro: { justifyContent: 'center', alignItems: 'center' },
+  capaLivroTitulo: { textAlign: 'center' },
+  capaLivroFio: { width: 18, height: 1, marginTop: espaco.pequeno, marginBottom: espaco.pequeno, opacity: 0.7 },
+  capaLivroAutor: { ...tipo.legenda2, textAlign: 'center', textTransform: 'uppercase', letterSpacing: 1.2 },
 });

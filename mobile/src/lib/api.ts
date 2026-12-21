@@ -95,7 +95,32 @@ export type DocSummary = {
   progresso_atual?: number;
   progresso_total?: number;
   origem?: string;
+  autor?: string;
 };
+
+// 🚨 O «autor» vem do METADADO do arquivo, e metadado mente: um .docx gerado
+//    por script diz «python-docx»; PDF de escritório diz «Administrador» ou
+//    «Microsoft Office User». Mostrar isso como autor do livro é pior que não
+//    mostrar nada. Só passa nome de gente: duas palavras ou mais, sem número,
+//    e nenhuma das assinaturas de programa conhecidas.
+const NAO_E_AUTOR = /(python|docx|microsoft|office|word|adobe|acrobat|admin|user|usu[aá]rio|unknown|desconhecid|pdf|latex|tex\b|calibre|writer|libre|google|scanner|hp |canon|epson|ilovepdf|smallpdf)/i;
+export function autorDe(d: Pick<DocSummary, 'autor'>): string | undefined {
+  const a = (d.autor || '').trim();
+  if (!a || a.length > 60 || /\d/.test(a) || NAO_E_AUTOR.test(a)) return undefined;
+  if (a.split(/\s+/).length < 2) return undefined;
+  return a;
+}
+
+// A capa de verdade so' vai quando a 1ª pagina provavelmente E' uma capa:
+// livro digital, ou PDF comprido (livro). PDF curto e' documento — a 1ª
+// pagina e' texto miudo em folha branca. Foto de pagina, texto e link nunca
+// tem capa. O resto ganha a capa desenhada no estilo do tema.
+export function temCapaDeLivro(d: Pick<DocSummary, 'origem' | 'total_pages' | 'has_cover' | 'status'>): boolean {
+  if (d.has_cover === false || d.status === 'processando' || d.status === 'erro') return false;
+  if (d.origem === 'epub') return true;
+  if (!d.origem || d.origem === 'pdf' || d.origem === 'pdf_escaneado') return (d.total_pages ?? 0) >= 30;
+  return false;
+}
 
 export type EstadoDoc = 'processando' | 'acrescentando' | 'pronto' | 'erro';
 

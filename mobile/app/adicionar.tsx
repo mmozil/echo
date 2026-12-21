@@ -6,6 +6,11 @@
 //
 // 21/12/2026 — formulario agrupado do iOS: cada campo num bloco, a explicacao
 // como rodape do bloco, e o botao preenchido no pe'.
+//
+// 21/12/2026 — o cursor e a selecao dos campos na cor do tema. O botao ja' vem
+// do kit (`Botao`) na cor do tema.
+// 🚨 Fica SEM titulo grande de proposito: os 41 pt a mais empurrariam o campo
+//    de texto (220 pt de altura) para baixo do teclado num iPhone pequeno.
 import { useMemo, useState } from 'react';
 import {
   Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View,
@@ -14,11 +19,12 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { router, useLocalSearchParams } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { enviarLink, enviarTexto, fraseDoErro } from '@/lib/api';
-import { tipo, espaco, useTema, type Paleta } from '@/lib/theme';
+import { tipo, espaco, useTema, useVisual, type Paleta } from '@/lib/theme';
 import { BarraTopo, Botao, BotaoVidro, Celula, Secao, ALTURA_BARRA } from '@/components/ios';
 
 export default function Adicionar() {
   const c = useTema();
+  const v = useVisual();
   const estilos = useMemo(() => criarEstilos(c), [c]);
   const ins = useSafeAreaInsets();
   const qc = useQueryClient();
@@ -72,6 +78,7 @@ export default function Adicionar() {
                   onChangeText={setCorpo}
                   placeholder="https://"
                   placeholderTextColor={c.rotulo3}
+                  selectionColor={v.acento}
                   autoCapitalize="none"
                   autoCorrect={false}
                   keyboardType="url"
@@ -92,6 +99,7 @@ export default function Adicionar() {
                   onChangeText={setCorpo}
                   placeholder="Cole o texto aqui"
                   placeholderTextColor={c.rotulo3}
+                  selectionColor={v.acento}
                   multiline
                   textAlignVertical="top"
                   autoFocus
@@ -109,6 +117,7 @@ export default function Adicionar() {
                 onChangeText={setTitulo}
                 placeholder="Opcional"
                 placeholderTextColor={c.rotulo3}
+                selectionColor={v.acento}
                 maxLength={200}
                 style={estilos.campo}
                 accessibilityLabel="Título, opcional"

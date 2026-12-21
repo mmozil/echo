@@ -14,7 +14,9 @@
         "UIBackgroundModes": [
           "audio"
         ],
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleDevelopmentRegion": "pt-BR",
+        "CFBundleAllowMixedLocalizations": true
       }
     },
     "android": {
@@ -47,9 +49,9 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#FAFBFC",
+          "backgroundColor": "#F6F5FA",
           "dark": {
-            "backgroundColor": "#0F172A"
+            "backgroundColor": "#0B0B0D"
           }
         }
       ]

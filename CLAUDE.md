@@ -105,6 +105,30 @@ Pedido do dono: *«está muito feio, faça seguir o padrão de desenvolvimento d
 - 🚨 `validar_fluxo.py` tira o grupo `(abas)/` da rota (`app/(abas)/buscar.tsx` é `/buscar`); `auditar.py` trata como botão todo estilo com «fechar» no nome — o círculo desenhado de 30 se chama `circuloDoX`, o alvo é `fecharAlvo` (44).
 - Testes da web atualizados para os nomes novos (`*_v2.js`): o botão do mini player agora diz capítulo e página antes de «Abrir Tocando agora» (seletor `*=`), play/pausa por `aria-label="Tocar"/"Pausar"` (o desenho do ícone mudou), cartão de erro mostra a frase do servidor + «Não deu certo».
 
+### Três temas e o desenho da Apple (21/12/2026 — build 16)
+
+O dono achou o build 15 «muito feio» e escolheu, num quadro com três direções (artifact `AATtj7LzoKnxNQKByCGVWZ`), a **Vidro**. Pediu também que os outros temas ficassem escolhíveis e que os ajustes saíssem da barra de baixo para o avatar, «como a Apple faria».
+
+| Peça | O que é | Arquivo |
+|---|---|---|
+| Temas | **Vidro** (padrão, lilás `#5B43C8`), **Papel** (papel, serifa Newsreader, terracota) e **Noite** (preto, âmbar), mais **Automático** (Vidro de dia, Noite à noite). As paletas têm os MESMOS nomes, e `useVisual()` traz o que muda além da cor: acento, realce da frase e da palavra, serifa, estilo de capa | `src/lib/theme.ts`, `src/lib/aparencia.ts` |
+| Abas | A barra é a **nativa** (`expo-router/unstable-native-tabs`): Início · Biblioteca · Buscar (`role="search"`, o círculo de lupa do iOS 26). A barra desenhada à mão (`BarraAbas`) saiu. O portão de login mora no layout das abas | `app/(abas)/_layout.tsx` |
+| Conta | Folha modal aberta pelo **avatar** no canto do título: perfil, Aparência (miniaturas + Automático), Voz da leitura (tela própria), Sair, versão. A aba Ajustes acabou | `app/conta/` |
+| Início × Biblioteca | Início: saudação, cartão «Continuar ouvindo» na cor do livro com placa de vidro, fileira de recentes. Biblioteca: filtros em pílula (só os que separam algo) e grade de 3. A lógica comum (abrir, opções, adicionar, sem conexão) está num lugar só | `app/(abas)/index.tsx`, `app/(abas)/biblioteca.tsx`, `src/lib/biblioteca.tsx` |
+| Capas | Desenhadas: bloco de cor com círculos (Vidro) ou capa de livro com moldura e serifa itálica (Papel/Noite). A imagem real só vai quando a 1ª página provavelmente É capa (`temCapaDeLivro`: EPUB ou PDF com 30+ páginas) | `src/components/ios.tsx`, `src/lib/api.ts` |
+| Leitor | Texto em cartão (Vidro), no papel em serifa 20/32 (Papel) ou no escuro (Noite); frase em `v.frase` e PALAVRA falada em `v.palavra` | `app/reader/[id].tsx` |
+| Player | Mini player em 3 andares no Vidro (velocidade e voz direto na cápsula); «Tocando agora» na cor do livro com placa de vidro e 4 pílulas (Velocidade, Voz, Timer, Capítulos) | `src/components/PlayerBar.tsx` |
+
+- 🚨 **O que o iOS desenha sozinho (abas, menus, folha de ações, alertas, teclado) segue o claro/escuro da JANELA**, não as nossas cores. `aparencia.ts` força a janela com `Appearance.setColorScheme` (Noite = dark, Vidro/Papel = light, Automático = sistema). Sem isso, Noite com o iPhone no claro abria menu branco sobre tela preta.
+- 🚨 **O tema é lido ANTES da 1ª tela** (`SplashScreen.preventAutoHideAsync` até fontes + tema): sem isso, quem usa Noite via um lampejo do Vidro a cada abertura.
+- 🚨 **Metadado de autor mente**: um .docx gerado por script diz «python-docx». `autorDe()` só deixa passar nome de gente (2+ palavras, sem número, sem assinatura de programa).
+- 🚨 **Branco sobre capa colorida**: a 1ª paleta das capas do Vidro dava 3,7:1 (medido). As cores foram escurecidas para ≥ 4,9:1 e o texto pequeno sobre cor vai em branco CHEIO (a 80% caía abaixo de 4,5).
+- 🚨 **Sair esvazia o cache** (`qc.clear()`, também no 401): o avatar e a voz são consultas com cache, e entrar com outra conta em menos de 5 min mostrava o nome da anterior.
+- 🚨 Na web, `flex: 0` com largura vira `flex-basis: 0%` e zerou os cartões da fileira de recentes. Com largura fixa, não ponha flex.
+- `CFBundleDevelopmentRegion: pt-BR` + `CFBundleAllowMixedLocalizations` no `app.json`: os textos do próprio sistema (a lupa, «Cancelar» dos menus) saem em português. Só vale com build nativo.
+- Na web de teste a barra de abas nativa aparece no ALTO (é o desenho web do expo-router). No iPhone ela é a barra de baixo.
+- Testes da web: `teste_app_web_v3.js` (51/51, com controle: fundo do Vidro `#F6F5FA` → Papel `#F7F3EC`), `teste_reabrir_v2.js` 10/10, `teste_voz_v2.js` 8/8, `teste_voz2_v2.js` 9/9, `teste_acrescentando_v2.js` 5/5 (pede o livro em «acrescentando» no banco local antes), IA 13/13, histórico 16/16, podcast 9/9. As pílulas de Velocidade/Voz agora existem também no mini player: no «Tocando agora» o seletor é `.last()`.
+
 ## Arquitetura
 
 ```

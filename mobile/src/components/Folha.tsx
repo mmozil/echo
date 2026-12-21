@@ -12,6 +12,11 @@
 // «fechar» e' um circulo cinza com ✕; e, com `fundo="agrupado"`, o miolo e' o
 // cinza dos Ajustes para receber `Secao`/`Celula`. Antes o titulo era um
 // rotulo em versalete cinza e as linhas, texto solto sem icone.
+//
+// 21/12/2026 — fundo e canto vem do TEMA (`c.folha`, `raio.folha`); o titulo
+// usa a serifa no Papel; o «fechar» e' o botao de vidro do iOS 26 (circulo de
+// 36 com ✕ em tinta, nao mais o cinza chapado). Na Noite o veu escurece mais e
+// a folha ganha um filete, senao ela some no preto.
 import { useEffect } from 'react';
 import { Dimensions, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -19,14 +24,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { tipo, espaco, perigo, useTema, useAcento } from '@/lib/theme';
+import { tipo, espaco, raio, perigo, useTema, useAcento, useVisual, estiloTitulo } from '@/lib/theme';
 import { useMovimentoReduzido, anima } from '@/lib/movimento';
 import { Simbolo, type NomeSimbolo } from './Simbolo';
+import { Vidro } from './Vidro';
 
 const { height: SCREEN_H } = Dimensions.get('window');
 const MOLA = { damping: 22, stiffness: 180, mass: 0.9 } as const;
 const MARGEM = 8;
-const RAIO = 36;
 
 export function Folha({ aberta, titulo, aoFechar, children, fundo = 'simples' }: {
   aberta: boolean;
@@ -37,6 +42,7 @@ export function Folha({ aberta, titulo, aoFechar, children, fundo = 'simples' }:
   fundo?: 'simples' | 'agrupado';
 }) {
   const c = useTema();
+  const v = useVisual();
   const ins = useSafeAreaInsets();
   const reduzido = useMovimentoReduzido();
   const y = useSharedValue(SCREEN_H);
@@ -70,7 +76,7 @@ export function Folha({ aberta, titulo, aoFechar, children, fundo = 'simples' }:
     <Modal visible={aberta} transparent animationType="none" onRequestClose={aoFechar} statusBarTranslucent>
       <GestureHandlerRootView style={estilos.raiz}>
         <View style={estilos.coluna}>
-          <Animated.View style={[StyleSheet.absoluteFill, estilos.veu, animVeu]}>
+          <Animated.View style={[StyleSheet.absoluteFill, v.escuro ? estilos.veuEscuro : estilos.veu, animVeu]}>
             <Pressable style={estilos.raiz} onPress={aoFechar}
               accessibilityRole="button" accessibilityLabel="Fechar" />
           </Animated.View>
@@ -84,6 +90,7 @@ export function Folha({ aberta, titulo, aoFechar, children, fundo = 'simples' }:
                 paddingBottom: Math.max(espaco.padrao, ins.bottom - 6),
                 shadowColor: c.sombra,
               },
+              v.escuro && { borderWidth: StyleSheet.hairlineWidth, borderColor: c.separador },
               animFolha,
             ]}
             accessibilityViewIsModal
@@ -93,7 +100,7 @@ export function Folha({ aberta, titulo, aoFechar, children, fundo = 'simples' }:
                 <View style={[estilos.puxador, { backgroundColor: c.seta }]} />
                 <View style={estilos.tituloLinha}>
                   <View style={estilos.lado} />
-                  <Text numberOfLines={1} style={[estilos.titulo, { color: c.rotulo }]}
+                  <Text numberOfLines={1} style={[estilos.titulo, { color: c.rotulo }, estiloTitulo(v)]}
                     accessibilityRole="header">
                     {titulo}
                   </Text>
@@ -101,15 +108,20 @@ export function Folha({ aberta, titulo, aoFechar, children, fundo = 'simples' }:
                       view.» Arrastar e tocar no fundo funcionam, mas nenhum
                       dos dois APARECE. */}
                   <View style={[estilos.lado, estilos.ladoDireito]}>
-                    {/* Alvo de 44, desenho de 30 — o circulo do iOS. */}
+                    {/* Alvo de 44, desenho de 36 — o botao de vidro do iOS 26. */}
                     <Pressable
                       onPress={aoFechar}
                       accessibilityRole="button"
                       accessibilityLabel="Fechar"
                       style={({ pressed }) => [estilos.fecharAlvo, pressed && estilos.fecharTocado]}
                     >
-                      <View style={[estilos.circuloDoX, { backgroundColor: c.preench2 }]}>
-                        <Simbolo nome="xmark" tamanho={13} cor={c.rotulo2} peso="bold" />
+                      <View style={estilos.circuloDoX}>
+                        <Vidro style={[StyleSheet.absoluteFill, estilos.circuloVidro]}
+                          escuro={v.escuro} raio={RAIO_X} recuo={c.preench2} />
+                        {/* o ✕ numa View propria: na web o vidro pinta por cima do irmao solto */}
+                        <View style={estilos.xPorCima}>
+                          <Simbolo nome="xmark" tamanho={14} cor={c.rotulo} peso="semibold" />
+                        </View>
                       </View>
                     </Pressable>
                   </View>
@@ -188,13 +200,16 @@ export function GrupoFolha({ texto }: { texto: string }) {
   );
 }
 
+const RAIO_X = 18;
+
 const estilos = StyleSheet.create({
   raiz: { flex: 1 },
   coluna: { flex: 1, justifyContent: 'flex-end' },
   veu: { backgroundColor: 'rgba(0,0,0,0.35)' },
+  veuEscuro: { backgroundColor: 'rgba(0,0,0,0.55)' },
   folha: {
     marginHorizontal: MARGEM,
-    borderRadius: RAIO,
+    borderRadius: raio.folha,
     overflow: 'hidden',
     shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.18, shadowRadius: 30, elevation: 16,
   },
@@ -208,7 +223,9 @@ const estilos = StyleSheet.create({
   ladoDireito: { alignItems: 'flex-end' },
   titulo: { ...tipo.destaque, flex: 1, textAlign: 'center' },
   fecharAlvo: { width: 44, height: 44, alignItems: 'flex-end', justifyContent: 'center' },
-  circuloDoX: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  circuloDoX: { width: 36, height: 36, borderRadius: RAIO_X, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  circuloVidro: { borderRadius: RAIO_X, overflow: 'hidden' },
+  xPorCima: { alignItems: 'center', justifyContent: 'center' },
   fecharTocado: { opacity: 0.6 },
   miolo: { flexShrink: 1 },
   mioloAgrupado: { flexShrink: 1, paddingHorizontal: espaco.padrao, paddingTop: espaco.pequeno },
