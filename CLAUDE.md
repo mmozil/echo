@@ -41,7 +41,7 @@ App nativo React Native + Expo SDK 54, mesmo backend. Compartilha login/progress
 - **PDF rendering:** PNG do servidor (`/api/documents/{id}/pages/{p}.png`) — sem PDF.js no mobile, mesma estratégia do fallback web
 - **Sync:** progresso salva em cada chunk transition; web detecta no foco da aba via `GET /api/documents/{id}`
 
-### O app com tudo da web (21/12/2026 — versão 0.2.0, build 12)
+### O app com tudo da web (21/12/2026 — versão 0.2.0, build 13)
 
 O que a web ganhou em 21/12 chegou ao app, com as mesmas rotas do servidor (nenhuma rota nova):
 
@@ -67,6 +67,13 @@ O que a web ganhou em 21/12 chegou ao app, com as mesmas rotas do servidor (nenh
   - **trocar de voz pausado dava play sozinho**; baixar com outro livro baixando prendia o rótulo; apagar não cancelava o download em curso;
   - **podcast recomeçava** ao trocar de aba (`avulsoAtual()` lembra qual está carregado; fim → volta ao 0) e o **Perguntar mandava as respostas de erro como histórico** (`erro: true` fica fora — provado com controle negativo);
   - a galeria **não pede mais permissão** (o seletor do iOS só entrega o que a pessoa escolhe) e as imagens reduzidas soltam a memória nativa (`release()`).
+- 🚨 **O build 12 também ficou retido** (segunda revisão independente, 21/12) — corrigido no 13:
+  - **«Continuar» do podcast morto**: `pararAvulso` esvaziava o player mas guardava a URL; voltar à IA mostrava «Continuar» e o play caía numa fila vazia. Hoje `pararAvulso` zera a URL e o botão confere a fila (`avulsoNaFila`), o que também cobre o Stop da tela de bloqueio;
+  - **trocar de voz pausado deixava a voz VELHA no player**: AirPods/tela de bloqueio retomavam nela e, no fim do trecho, a leitura parava (`nextIdx = 0`). Hoje carrega a voz nova **sem dar play** (`playChunk(idx, ms, false)` → `loadAndPlay(..., tocar=false)`). Seguro porque o SwiftAudioEx 1.1.0 aplica `rate` só com `playWhenReady` (`avPlayer.rate = playWhenReady ? _rate : 0`) — conferido na fonte;
+  - **cancelar o download** agora vale entre as tentativas, 4xx não se repete (um 401 mandava ao login a cada tentativa) e apagar no meio termina calado (`cancelarDownload(true)`), sem recriar o manifesto em memória;
+  - 🚨 **`saveProgress` mandava posição fracionada** (1219.311) e o servidor devolvia 422, engolido pelo `.catch` — o progresso não salvava ao trocar de voz. **Já existia na main.** Hoje arredonda na origem;
+  - toque na palavra usa as marcas da voz que vai tocar (do aparelho se baixado) e não guarda mapa vazio.
+- **Testes na web que provam essas correções** (todos com controle negativo — o código antigo FALHA neles): podcast sai e volta (9/9), voz trocada pausada (8/8), histórico do Perguntar (16/16). 🚨 No navegador o player **não põe `<audio>` na página**: medir «está tocando» pela posição que anda, nunca por `audio.paused`. 🚨 Com «Tocando agora» aberto, o ícone de play da barra pequena continua «visível» para o Playwright, mas coberto — clicar no **último**.
 - 🚨 **`validar_fluxo.py` mentia**: o limpador de comentários por regex lia `'*/*'` (o tipo do seletor de arquivo) como início de bloco e apagava código até o próximo `*/` — o mapa saía sem as navegações da biblioteca. Hoje é um leitor de caracteres que respeita aspas.
 
 ## Arquitetura

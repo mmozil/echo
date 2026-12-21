@@ -142,7 +142,7 @@ export default function Biblioteca() {
         try {
           // Baixando este livro? Para antes: senão o download segue gravando
           // numa pasta que acabou de ser apagada.
-          if (baixandoAgora() === d.id) cancelarDownload();
+          if (baixandoAgora() === d.id) cancelarDownload(true);
           await apagarDocumento(d.id);
           await apagarBaixado(d.id).catch(() => {});
         } catch (e) { Alert.alert('Não apaguei', fraseDoErro(e)); }

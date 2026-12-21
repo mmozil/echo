@@ -52,6 +52,7 @@ export function tocandoAvulso() { return _avulso; }
 export async function pararAvulso() {
   if (!_avulso) return;
   try { await TrackPlayer.reset(); } catch {}
+  _urlAvulso = '';   // fila vazia: a tela da IA não pode mais dizer «Continuar»
 }
 
 // Onde o livro estava quando o podcast entrou — para retomar no mesmo ponto.
@@ -61,6 +62,12 @@ export function posicaoAntesDoAvulso() { return _posAntesDoAvulso; }
 // pode recomeçar o podcast do zero.
 let _urlAvulso = '';
 export function avulsoAtual() { return _avulso ? _urlAvulso : ''; }
+/** O podcast `url` ainda está NA FILA? O Stop da tela de bloqueio esvazia o
+ *  player sem passar por aqui — sem esta conferência o «Continuar» não tocava nada. */
+export async function avulsoNaFila(url: string) {
+  if (!_avulso || _urlAvulso !== url) return false;
+  try { return (await TrackPlayer.getActiveTrack())?.url === url; } catch { return false; }
+}
 
 export async function tocarAvulso(track: TrackMeta) {
   await ensurePlayerSetup();
@@ -193,7 +200,9 @@ export type TrackMeta = {
   headers?: Record<string, string>;  // Bearer — o MP3 exige sessão do dono
 };
 
-export async function loadAndPlay(track: TrackMeta, seekSec = 0, rate = 1) {
+/** `tocar=false` carrega e para: o player fica pausado na faixa nova (a
+ *  velocidade só vale quando ele toca — SwiftAudioEx aplica rate × playWhenReady). */
+export async function loadAndPlay(track: TrackMeta, seekSec = 0, rate = 1, tocar = true) {
   await ensurePlayerSetup();
   _avulso = false;
   await TrackPlayer.reset();
@@ -211,7 +220,12 @@ export async function loadAndPlay(track: TrackMeta, seekSec = 0, rate = 1) {
   });
   if (seekSec > 0) await TrackPlayer.seekTo(seekSec);
   await TrackPlayer.setRate(rate);
-  await TrackPlayer.play();
+  if (tocar) await TrackPlayer.play();
+}
+
+/** Esvazia o player (nada da faixa antiga pode sobrar para o AirPods retomar). */
+export async function limparPlayer() {
+  try { await TrackPlayer.reset(); } catch {}
 }
 
 export async function play() { await TrackPlayer.play(); }

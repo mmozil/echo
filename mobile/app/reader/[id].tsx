@@ -19,7 +19,7 @@ import { tipo, espaco, raio, useTema, type Paleta } from '@/lib/theme';
 import {
   ensurePlayerSetup, loadAndPlay, play as tpPlay, pause as tpPause,
   jumpBy, seekTo as tpSeek, setRate as tpSetRate, definirAvanco,
-  tocandoAvulso, pararAvulso, posicaoAntesDoAvulso,
+  tocandoAvulso, pararAvulso, posicaoAntesDoAvulso, limparPlayer,
   ligarTimer, ouvirTimer, timerAtual, pararSeFimDoCapitulo, timerVencido, type Timer,
 } from '@/lib/player';
 import {
@@ -279,14 +279,16 @@ export default function Reader() {
   }, [docId]);
 
   // Toca chunk com proteção anti-overlap (TrackPlayer)
-  const playChunk = useCallback(async (idx: number, seekToMs = 0) => {
+  // `tocar=false`: carrega o trecho e deixa PAUSADO (trocar a voz com a leitura
+  // parada). Falhando, esvazia o player e não avisa — ninguém pediu para tocar.
+  const playChunk = useCallback(async (idx: number, seekToMs = 0, tocar = true) => {
     if (!data) return;
 
     // FAST PATH: mesmo chunk já carregado → só seek (sem reload)
     if (soundChunkIdxRef.current === idx) {
       try {
         await tpSeek(seekToMs / 1000);
-        await tpPlay();
+        if (tocar) await tpPlay();
         saveProgress(docId, idx, seekToMs).catch(() => {});
         return;
       } catch (e) {
@@ -321,6 +323,7 @@ export default function Reader() {
         },
         seekToMs / 1000,
         speed,
+        tocar,
       );
 
       if (seq !== playSeqRef.current) return;
@@ -328,6 +331,10 @@ export default function Reader() {
       setChunkIdx(idx);
       saveProgress(docId, idx, seekToMs).catch(() => {});
     } catch (e: any) {
+      if (!tocar) {
+        if (seq === playSeqRef.current) { await limparPlayer(); retomarMsRef.current = seekToMs; }
+        return;
+      }
       Alert.alert('Não consegui tocar', semResposta(e)
         ? 'Sem conexão, e este trecho não está baixado no iPhone.'
         : fraseDoErro(e, 'O áudio deste trecho não carregou. Tente de novo.'));
@@ -426,6 +433,7 @@ export default function Reader() {
   const handlePagePress = useCallback(async (page: number, relX: number, relY: number) => {
     if (!data || isLoadingAudio) return;
     setIsLoadingAudio(true);
+    const meu = playSeqRef.current;
     try {
       // Garantir words + timing map
       let words = pageWords[page];
@@ -438,14 +446,20 @@ export default function Reader() {
       let timingMap = pageTimings[page];
       if (!timingMap) {
         const pageChunks = data.chunks.filter(c => c.page === page);
-        const audios = await Promise.all(
-          pageChunks.map(c => getChunkAudio(docId, c.index).catch(() => null))
-        );
+        // Marcas da voz que VAI tocar: do aparelho se baixado, senão do servidor.
+        const voz = voiceRef.current;
+        const marcas = await Promise.all(pageChunks.map(async c => {
+          const local = await trechoLocal(docId, c.index, voz).catch(() => null);
+          if (local) return local.marcas;
+          return (await getChunkAudio(docId, c.index, voz).catch(() => null))?.boundaries ?? null;
+        }));
         const valid = pageChunks
-          .map((c, i) => audios[i] ? { index: c.index, boundaries: audios[i]!.boundaries } : null)
+          .map((c, i) => marcas[i] ? { index: c.index, boundaries: marcas[i]! } : null)
           .filter((x): x is { index: number; boundaries: Boundary[] } => !!x);
         timingMap = buildWordTimingMap(words, valid);
-        setPageTimings(prev => ({ ...prev, [page]: timingMap! }));
+        // Mapa vazio (sem rede, nada baixado) não se guarda: a página voltaria
+        // a só «tocar do começo» pelo resto da sessão.
+        if (valid.length) setPageTimings(prev => ({ ...prev, [page]: timingMap! }));
       }
 
       const wordIdx = findNearestWord(words, clamp(relX, 0, 1), clamp(relY, 0, 1));
@@ -465,10 +479,8 @@ export default function Reader() {
 
       console.log('[click] palavra', wordIdx, '→ chunk', target.chunkIdx, '@', target.offsetMs, 'ms');
 
-      // Atualizar boundaries pra UI da frase atual ficar correta
-      const audio = await getChunkAudio(docId, target.chunkIdx);
-      setBoundaries(audio.boundaries);
-
+      // As marcas do trecho vêm do próprio playChunk (carga cheia) ou já estão
+      // na tela (mesmo trecho) — buscar de novo aqui só exigia rede à toa.
       await playChunk(target.chunkIdx, target.offsetMs);
     } catch (e: any) {
       console.warn('handlePagePress:', e);
@@ -479,7 +491,8 @@ export default function Reader() {
     } finally {
       // 🚨 Sem isto, tocar outra palavra do MESMO trecho (caminho rápido do
       //    playChunk, que não mexe no carregando) deixava a página surda.
-      setIsLoadingAudio(false);
+      //    Só se ninguém começou a carregar depois — aí quem apaga é ele.
+      if (playSeqRef.current === meu) setIsLoadingAudio(false);
     }
   }, [data, docId, pageWords, pageTimings, playChunk, isLoadingAudio]);
 
@@ -582,7 +595,7 @@ export default function Reader() {
           const frase = await baixarLivro(data, voiceRef.current, toc);
           setBaixando(null);
           estadoDoLivro(docId).then(setBaixado).catch(() => {});
-          Alert.alert('Ouvir sem internet', frase);
+          if (frase) Alert.alert('Ouvir sem internet', frase);   // '' = apagaram no meio
         } },
       ],
     ));
@@ -592,6 +605,7 @@ export default function Reader() {
     fecharEDepois(() => Alert.alert('Apagar o download?', 'O livro continua na sua conta; só o áudio sai do iPhone.', [
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Apagar', style: 'destructive', onPress: async () => {
+        if (baixandoAgora() === docId) cancelarDownload(true);
         await apagarBaixado(docId).catch(() => {});
         setBaixado(null);
       } },
@@ -821,15 +835,20 @@ export default function Reader() {
             saveVoice(v).catch(() => {});
             // O trecho carregado é da voz antiga: sem zerar isto, o caminho
             // rápido do playChunk faria só um seek e continuaria na voz velha.
-            // Pausado continua pausado — a voz nova entra no próximo play.
-            const tocava = isPlaying && !tocandoAvulso();
-            if (soundChunkIdxRef.current >= 0) retomarMsRef.current = posMs;
+            // 🚨 Pausado continua pausado, MAS a faixa já troca: deixar a voz
+            //    velha no player fazia o AirPods / a tela de bloqueio retomarem
+            //    nela, e no fim do trecho a leitura parava (nextIdx = 0).
+            //    Carregando (trecho começando) conta como tocando.
+            if (tocandoAvulso()) { soundChunkIdxRef.current = -1; return; }
+            const st = playbackState.state;
+            const tocava = isPlaying || isLoadingAudio || st === State.Loading || st === State.Buffering;
+            const tinha = soundChunkIdxRef.current >= 0;
+            const ms = tinha ? posMs : (retomarMsRef.current ?? 0);
             soundChunkIdxRef.current = -1;
-            if (tocava) {
-              const ms = retomarMsRef.current ?? 0;
-              retomarMsRef.current = null;
-              await playChunk(chunkIdx, ms);
-            }
+            retomarMsRef.current = null;
+            if (tocava) await playChunk(chunkIdx, ms);
+            else if (tinha) await playChunk(chunkIdx, ms, false);
+            else retomarMsRef.current = ms;
           }}
         />
       </View>

@@ -24,7 +24,7 @@ import {
   type TipoIa, type ResultadoIa, type PerguntaQuiz, type RespostaIa,
 } from '@/lib/api';
 import {
-  tocarAvulso, tocandoAvulso, pararAvulso, avulsoAtual, play as tpPlay, pause as tpPause, seekTo as tpSeek,
+  tocarAvulso, tocandoAvulso, pararAvulso, avulsoAtual, avulsoNaFila, play as tpPlay, pause as tpPause, seekTo as tpSeek,
 } from '@/lib/player';
 import { tipo, espaco, raio, perigo, sucesso, useTema, useAcento, type Paleta } from '@/lib/theme';
 import { Toque } from '@/components/Toque';
@@ -325,7 +325,7 @@ function Podcast({ docId, escopo, dados, tituloLivro }: {
 
   async function ouvir() {
     try {
-      if (carregado && avulsoAtual() === url) {
+      if (carregado && await avulsoNaFila(url)) {
         if (estado.state === State.Playing) { await tpPause(); return; }
         // Terminou: «Continuar» sobre a faixa no fim não tocaria nada.
         if (estado.state === State.Ended) await tpSeek(0);

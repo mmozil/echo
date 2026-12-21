@@ -274,8 +274,10 @@ export async function getPageWords(docId: string, page: number) {
 }
 
 export async function saveProgress(docId: string, chunkIndex: number, positionMs = 0) {
+  // 🚨 O servidor quer INTEIRO: a posição do player vem fracionada (1219.311)
+  //    e o 422 resultante era engolido pelo `.catch` — o progresso não salvava.
   return api.put(`/api/documents/${docId}/progress`, null, {
-    params: { current_chunk: chunkIndex, position_ms: positionMs },
+    params: { current_chunk: chunkIndex, position_ms: Math.max(0, Math.round(positionMs)) },
   });
 }
 

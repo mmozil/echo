@@ -101,7 +101,8 @@ export async function apagarBaixado(docId: string) {
 
 // Um download por vez no app inteiro: dois livros baixando juntos dividiriam
 // a banda e o servidor (que gera a voz na hora do pedido).
-let _emCurso: { docId: string; cancelar: boolean } | null = null;
+type EmCurso = { docId: string; cancelar: boolean; apagado: boolean };
+let _emCurso: EmCurso | null = null;
 const _ouvintes = new Set<(docId: string, baixados: number, total: number, fim?: string) => void>();
 
 export function ouvirDownload(fn: (docId: string, baixados: number, total: number, fim?: string) => void) {
@@ -111,7 +112,13 @@ export function ouvirDownload(fn: (docId: string, baixados: number, total: numbe
 
 export function baixandoAgora() { return _emCurso?.docId ?? null; }
 
-export function cancelarDownload() { if (_emCurso) _emCurso.cancelar = true; }
+/** `apagado`: a pasta vai sumir (apagar o livro ou o download) — o download
+ *  termina calado, sem gravar manifesto nem avisar «sem conexão». */
+export function cancelarDownload(apagado = false) {
+  if (!_emCurso) return;
+  _emCurso.cancelar = true;
+  if (apagado) _emCurso.apagado = true;
+}
 
 // 🚨 O servidor GERA a voz na hora para trecho nunca ouvido — num livro novo
 //    um trecho pode passar dos 30 s do padrão do axios. Prazo de 2 min e três
@@ -119,23 +126,28 @@ export function cancelarDownload() { if (_emCurso) _emCurso.cancelar = true; }
 const PRAZO_TRECHO_MS = 120_000;
 const TENTATIVAS = 3;
 
-async function baixarTrecho(docId: string, idx: number, voz: string, m: Manifesto) {
+/** true = baixou; false = parou porque cancelaram. */
+async function baixarTrecho(docId: string, idx: number, voz: string, m: Manifesto, estado: EmCurso) {
   const nome = `${idx}.mp3`;
   const destino = `${pasta(docId)}${nome}`;
   let erro: any = null;
   for (let t = 1; t <= TENTATIVAS; t++) {
+    if (estado.cancelar) return false;   // «parar» vale entre as tentativas, não só entre trechos
     try {
       const a = await getChunkAudio(docId, idx, voz, PRAZO_TRECHO_MS);
       const r = await FS.downloadAsync(audioUrl(a.audio_url), destino, { headers: authHeaders() });
       if (r.status !== 200) {
         // O corpo do erro ficou no disco com nome de MP3: apaga para não ocupar espaço.
         await FS.deleteAsync(destino, { idempotent: true }).catch(() => {});
-        throw new Error(`HTTP ${r.status}`);
+        throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
       }
       m.trechos[idx] = { arquivo: nome, marcas: a.boundaries };
-      return;
-    } catch (e) {
+      return true;
+    } catch (e: any) {
       erro = e;
+      // 4xx não muda tentando de novo (e um 401 mandaria ao login a cada tentativa).
+      const st = e?.response?.status ?? e?.status;
+      if (st >= 400 && st < 500) break;
       if (t < TENTATIVAS) await new Promise(ok => setTimeout(ok, 1500 * t));
     }
   }
@@ -152,7 +164,7 @@ export async function baixarLivro(detalhe: DocDetail, voz: string, sumario?: Toc
   // 🚨 Os trabalhadores olham ESTE objeto, nunca `_emCurso`: o `finally`
   //    zera o global, e um trabalhador que lesse `_emCurso?.cancelar` veria
   //    `undefined` e seguiria baixando depois do fim.
-  const estado = { docId, cancelar: false };
+  const estado: EmCurso = { docId, cancelar: false, apagado: false };
   _emCurso = estado;
   const avisar = (b: number, t: number, fim?: string) => _ouvintes.forEach(fn => { try { fn(docId, b, t, fim); } catch {} });
   try {
@@ -181,7 +193,7 @@ export async function baixarLivro(detalhe: DocDetail, voz: string, sumario?: Toc
       while (pos < faltam.length && !estado.cancelar) {
         const idx = faltam[pos++];
         try {
-          await baixarTrecho(docId, idx, voz, m!);
+          if (!(await baixarTrecho(docId, idx, voz, m!, estado))) break;
           feitos += 1;
           avisar(feitos, m!.total);
           if (feitos % 5 === 0) await gravarManifesto(m!);
@@ -192,6 +204,7 @@ export async function baixarLivro(detalhe: DocDetail, voz: string, sumario?: Toc
       }
     };
     await Promise.all([trabalhador(), trabalhador(), trabalhador()]);
+    if (estado.apagado) { _cache.delete(docId); return ''; }
     await gravarManifesto(m);
     if (falha) throw falha;
 
@@ -201,6 +214,9 @@ export async function baixarLivro(detalhe: DocDetail, voz: string, sumario?: Toc
     avisar(feitos, m.total, frase);
     return frase;
   } catch (e: any) {
+    // 🚨 Pasta apagada no meio: gravar o manifesto aqui o recriaria na memória
+    //    (trechos que não existem mais) e o aviso diria «sem conexão».
+    if (estado.apagado) { _cache.delete(docId); return ''; }
     const m = await lerManifesto(docId);
     if (m) await gravarManifesto(m).catch(() => {});
     const frase = e?.code === 'ECONNABORTED'
