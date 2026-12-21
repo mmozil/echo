@@ -95,6 +95,23 @@ def sobe_documento(client, tmp_raiz):
                 files={"file": (nome_arquivo, f, "application/pdf")},
             )
         assert r.status_code == 200, r.text
-        return r.json()["id"]
+        doc_id = r.json()["id"]
+        return espera_pronto(client, headers, doc_id)
 
     return _sobe
+
+
+def espera_pronto(client, headers: dict, doc_id: str, segundos: float = 20.0) -> str:
+    """O documento é preparado em segundo plano: espera sair de «processando».
+
+    O TestClient mantém o laço de eventos vivo enquanto o `with` dura, então a
+    tarefa de fundo roda de verdade — aqui só se espera ela terminar.
+    """
+    import time
+    limite = time.monotonic() + segundos
+    while time.monotonic() < limite:
+        r = client.get(f"/api/documents/{doc_id}", headers=headers)
+        if r.status_code == 200 and r.json()["document"].get("status") not in ("processando", "acrescentando"):
+            return doc_id
+        time.sleep(0.05)
+    raise AssertionError(f"documento {doc_id} não terminou de processar em {segundos}s")

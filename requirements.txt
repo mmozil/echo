@@ -9,3 +9,12 @@ edge-tts==7.3.1
 # de rodar a MESMA versao — senao o teste passa aqui e o comportamento e outro la.
 PyMuPDF==1.28.2
 aiofiles==24.1.0
+# Entrada de outros formatos (21/12/2026) — tudo vira PDF em src/importar.py
+python-docx==1.2.0
+trafilatura==2.4.0
+Pillow==13.0.0
+pillow-heif==1.9.0
+# baixar link (com a proteção de rede interna) e checar o Kokoro
+httpx==0.28.1
+# IA sobre o livro (src/ia.py) — desligada sem chave
+anthropic==2.23.0

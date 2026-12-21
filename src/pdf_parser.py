@@ -204,45 +204,80 @@ def extract_text_from_pdf(file_path: str) -> list[dict]:
     return pages
 
 
-def chunk_pages(pages: list[dict], max_chars: int = 1200) -> list[dict]:
+def _cortar_nos_titulos(texto: str, titulos: list[str]) -> list[str]:
+    """Parte o texto da página onde começa cada título do sumário.
+
+    O extrator junta a página num bloco só (as quebras de linha viram espaço),
+    então não dá para quebrar «no parágrafo do título»: procura-se o título
+    no texto, palavra a palavra, com qualquer espaço no meio.
+    """
+    cortes = set()
+    for titulo in titulos:
+        palavras = titulo.split()
+        if not palavras:
+            continue
+        padrao = r"\s+".join(re.escape(p) for p in palavras)
+        # Na grafia do sumário primeiro: «na introdução» no meio de uma frase
+        # não é o título «Introdução». Sem achar assim, ignora maiúsculas
+        # (outline embutido às vezes difere do texto em caixa).
+        m = re.search(padrao, texto) or re.search(padrao, texto, flags=re.IGNORECASE)
+        if m and m.start() > 0:
+            cortes.add(m.start())
+    if not cortes:
+        return [texto]
+    pedacos, anterior = [], 0
+    for c in sorted(cortes):
+        pedacos.append(texto[anterior:c])
+        anterior = c
+    pedacos.append(texto[anterior:])
+    return [p for p in pedacos if p.strip()]
+
+
+def chunk_pages(pages: list[dict], max_chars: int = 1200, titulos: list[dict] | None = None) -> list[dict]:
     """Divide páginas em chunks de tamanho adequado para TTS.
 
     Cada chunk tem ~1200 chars (aprox. 40-60s de áudio) — rápido para gerar.
     Respeita limites de parágrafo quando possível.
+
+    `titulos` (o sumário: [{page, title}]) faz cada capítulo COMEÇAR um trecho.
+    Sem isso, num livro diagramado pelo Echo dois capítulos curtos dividiam o
+    mesmo trecho, e o player dizia «Capítulo 2» ainda lendo o 1 — e o timer
+    «fim do capítulo» parava no lugar errado.
     """
     chunks = []
     chunk_index = 0
 
+    por_pagina: dict[int, list[str]] = {}
+    for t in titulos or []:
+        titulo = str(t.get("title", "")).strip()
+        if len(titulo) >= 3:
+            por_pagina.setdefault(int(t.get("page") or 0), []).append(titulo)
+
+    def fechar(texto: str, pagina: int) -> None:
+        nonlocal chunk_index
+        if texto.strip():
+            chunks.append({"chunk_index": chunk_index, "page_number": pagina, "text": texto.strip()})
+            chunk_index += 1
+
     for page_data in pages:
         page_num = page_data["page"]
-        text = page_data["text"]
-        paragraphs = text.split("\n\n")
-
         current_chunk = ""
 
-        for para in paragraphs:
-            para = para.strip()
-            if not para:
-                continue
-
-            if len(current_chunk) + len(para) + 2 > max_chars and current_chunk:
-                chunks.append({
-                    "chunk_index": chunk_index,
-                    "page_number": page_num,
-                    "text": current_chunk.strip(),
-                })
-                chunk_index += 1
+        # Cada pedaço começa num título: o que veio antes fecha o trecho.
+        for n, pedaco in enumerate(_cortar_nos_titulos(page_data["text"], por_pagina.get(page_num, []))):
+            if n > 0:
+                fechar(current_chunk, page_num)
                 current_chunk = ""
+            for para in pedaco.split("\n\n"):
+                para = para.strip()
+                if not para:
+                    continue
+                if len(current_chunk) + len(para) + 2 > max_chars and current_chunk:
+                    fechar(current_chunk, page_num)
+                    current_chunk = ""
+                current_chunk += para + "\n\n"
 
-            current_chunk += para + "\n\n"
-
-        if current_chunk.strip():
-            chunks.append({
-                "chunk_index": chunk_index,
-                "page_number": page_num,
-                "text": current_chunk.strip(),
-            })
-            chunk_index += 1
+        fechar(current_chunk, page_num)
 
     return chunks
 
@@ -356,6 +391,12 @@ def _calcular_toc(file_path: str) -> list[dict]:
         except Exception:
             embutido = []
 
+        # PDF que o PRÓPRIO Echo diagramou (EPUB, Word, texto, página da web)
+        # tem o outline tirado dos títulos de verdade — confiável mesmo num
+        # documento curto, onde três títulos numa página só reprovariam no
+        # corte de 1,0 por página, que foi calibrado para livro editado.
+        if embutido and (doc.metadata or {}).get("creator") == "Echo":
+            return embutido
         if embutido and len(embutido) / total <= _MAX_ENTRADAS_POR_PAGINA:
             return embutido
 

@@ -562,6 +562,78 @@
             .pdf-page { max-width: calc(100% * var(--pdf-zoom, 1)); }
         }
 
+        /* =========================================================
+           ADICIONAR (qualquer formato) · andamento · marcadores · IA
+           ========================================================= */
+        .add-opcoes { display: grid; gap: 8px; }
+        #addOverlay .settings-section { border-bottom: none; }   /* uma seção só por vez: a linha ficava solta */
+        .add-opcao { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--white); color: var(--ink); font-family: var(--font-b); text-align: left; cursor: pointer; }
+        .add-opcao:hover { border-color: var(--ink); }
+        .add-opcao svg { width: 20px; height: 20px; flex-shrink: 0; }
+        .add-opcao b { display: block; font-size: 13.5px; font-weight: 600; }
+        .add-opcao small { display: block; font-size: 11.5px; color: var(--slate); margin-top: 2px; line-height: 1.35; }
+        .add-campo { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px; font: 13px var(--font-b); background: var(--snow); color: var(--ink); }
+        .add-campo:focus { outline: none; border-color: var(--ink); }
+        textarea.add-campo { min-height: 160px; resize: vertical; line-height: 1.45; }
+        .add-dica { font-size: 11.5px; color: var(--slate); line-height: 1.45; margin: 6px 0 10px; }
+        .add-acoes { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+        .add-voltar { background: none; border: none; color: var(--slate); font: 12px var(--font-b); cursor: pointer; padding: 0; margin-bottom: 10px; }
+
+        .book-card.preparando, .book-card.com-erro { cursor: default; }
+        .book-card.preparando:hover, .book-card.com-erro:hover { transform: none; }
+        .book-estado { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 10px; text-align: center; background: var(--accent-light); color: var(--slate); font-size: 11px; line-height: 1.35; }
+        .book-estado .barra { width: 80%; height: 3px; background: var(--border); border-radius: 2px; overflow: hidden; }
+        .book-estado .barra i { display: block; height: 100%; background: var(--ink); transition: width .4s; }
+        .book-estado .barra.indet i { width: 35%; animation: indet 1.2s ease-in-out infinite; }
+        @keyframes indet { from { margin-left: -35%; } to { margin-left: 100%; } }
+        .book-estado.erro { color: #B42318; }
+        .book-estado .mini-btn { margin-top: 2px; }
+        .mini-btn { border: 1px solid var(--border); background: var(--white); color: var(--ink); border-radius: 8px; padding: 4px 10px; font: 500 11.5px var(--font-b); cursor: pointer; }
+        .mini-btn:hover { border-color: var(--ink); }
+        .mini-btn.primario { background: var(--ink); color: var(--snow); border-color: var(--ink); }
+        .mini-btn[disabled] { opacity: .5; cursor: default; }
+        .solta-aqui { position: fixed; inset: 0; z-index: 500; display: none; align-items: center; justify-content: center; background: rgba(15,23,42,.35); color: #fff; font: 600 18px var(--font-d); pointer-events: none; }
+        .solta-aqui.on { display: flex; }
+
+        .reader-sidebar.larga { width: 380px; }
+        .painel { padding: 14px; font-size: 13px; line-height: 1.5; display: flex; flex-direction: column; gap: 10px; }
+        .painel h5 { font-size: 11px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--slate); }
+        .painel .vazio { font-size: 12px; color: var(--mist); text-align: center; padding: 18px 6px; line-height: 1.5; }
+        .marcador { border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; }
+        .marcador .topo { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; color: var(--slate); }
+        .marcador .trecho { font-size: 12px; color: var(--charcoal); cursor: pointer; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+        .marcador textarea { width: 100%; min-height: 34px; border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; font: 12px var(--font-b); background: var(--snow); color: var(--ink); resize: vertical; }
+        .ia-escopo { display: flex; gap: 6px; }
+        .ia-escopo button { flex: 1; }
+        .ia-escopo button.on { background: var(--ink); color: var(--snow); border-color: var(--ink); }
+        .ia-acoes { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+        .ia-saida { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+        .ia-saida h4 { font: 600 13px var(--font-d); margin-top: 6px; }
+        .ia-saida ul, .ia-saida ol { padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+        .ia-pag { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+        .ia-espera { font-size: 12px; color: var(--slate); display: flex; align-items: center; gap: 8px; }
+        .ia-espera::before { content: ""; width: 12px; height: 12px; border: 2px solid var(--border); border-top-color: var(--ink); border-radius: 50%; animation: gira .8s linear infinite; }
+        @keyframes gira { to { transform: rotate(360deg); } }
+        .ia-erro { font-size: 12px; color: #B42318; }
+        .quiz-q { border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+        .quiz-q > b { font-size: 12.5px; }
+        .quiz-op { text-align: left; border: 1px solid var(--border); background: var(--white); color: var(--ink); border-radius: 8px; padding: 6px 9px; font: 12px var(--font-b); cursor: pointer; }
+        .quiz-op.certa { border-color: #12B76A; background: rgba(18,183,106,.1); }
+        .quiz-op.errada { border-color: #F04438; background: rgba(240,68,56,.08); }
+        .quiz-exp { font-size: 11.5px; color: var(--slate); }
+        .conversa { display: flex; flex-direction: column; gap: 8px; }
+        .conversa .eu { align-self: flex-end; background: var(--ink); color: var(--snow); border-radius: 12px 12px 3px 12px; padding: 7px 10px; font-size: 12.5px; max-width: 90%; }
+        .conversa .ela { align-self: flex-start; background: var(--accent-light); border-radius: 12px 12px 12px 3px; padding: 8px 10px; font-size: 12.5px; max-width: 95%; }
+        .conversa .ela.fora { border: 1px dashed var(--border); }
+        .pergunta-linha { display: flex; gap: 6px; }
+        .pergunta-linha input { flex: 1; }
+        .pp-sheet { max-height: 70vh; overflow-y: auto; }
+        .pp-sheet-grupo { font-size: 10.5px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: rgba(255,255,255,0.4); padding: 10px 12px 4px; }
+        .pp-pill.timer-on { background: rgba(140,156,255,.25); }
+        @media (max-width: 640px) {
+            .reader-sidebar.larga { width: 100%; }
+        }
+
     </style>
 </head>
 <body>
@@ -574,16 +646,20 @@
     </div>
     <div class="hdr-right">
         <span class="user-name" id="userName"></span>
-        <button class="btn btn-primary" onclick="document.getElementById('fileInput').click()">
+        <button class="btn btn-primary" onclick="abrirAdicionar()">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            Enviar PDF
+            Adicionar
         </button>
         <button class="btn-icon" onclick="handleLogout()" title="Sair">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
         </button>
     </div>
 </div>
-<input type="file" id="fileInput" accept=".pdf" style="display:none" onchange="handleFileUpload(this.files[0])">
+<input type="file" id="fileInput" multiple style="display:none" onchange="enviarArquivos(this.files)"
+       accept=".pdf,.epub,.mobi,.azw3,.fb2,.docx,.txt,.md,.markdown,.html,.htm,.jpg,.jpeg,.png,.webp,.heic,.heif,.tif,.tiff,image/*,application/pdf">
+<input type="file" id="fotoInput" multiple accept="image/*" style="display:none" onchange="enviarArquivos(this.files)">
+<input type="file" id="paginasInput" multiple accept="image/*,.heic,.heif,.pdf,application/pdf" style="display:none" onchange="acrescentarPaginas(this.files)">
+<div class="solta-aqui" id="soltaAqui">Solte para adicionar à biblioteca</div>
 
 <!-- LIBRARY -->
 <div class="main library-view" id="libraryView">
@@ -604,6 +680,9 @@
             </button>
             <button class="btn-icon" onclick="toggleSearch()" title="Buscar (Ctrl+F)" style="width:28px;height:28px">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            </button>
+            <button class="btn-icon" onclick="document.getElementById('paginasInput').click()" title="Acrescentar páginas (fotos do capítulo de hoje)" style="width:28px;height:28px">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><line x1="12" y1="10" x2="12" y2="17"/><line x1="8.5" y1="13.5" x2="15.5" y2="13.5"/></svg>
             </button>
             <button class="btn-icon" onclick="openSettings()" title="Configurações" style="width:28px;height:28px">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
@@ -658,8 +737,10 @@
     <div class="reader-content">
         <div class="reader-sidebar" id="readerSidebar">
             <div class="sidebar-tabs">
-                <button class="sidebar-tab active" onclick="setSidebarTab('toc')">Conteúdo</button>
-                <button class="sidebar-tab" onclick="setSidebarTab('thumbs')">Páginas</button>
+                <button class="sidebar-tab active" data-tab="toc" onclick="setSidebarTab('toc')">Conteúdo</button>
+                <button class="sidebar-tab" data-tab="thumbs" onclick="setSidebarTab('thumbs')">Páginas</button>
+                <button class="sidebar-tab" data-tab="notas" onclick="setSidebarTab('notas')">Notas</button>
+                <button class="sidebar-tab" data-tab="ia" onclick="setSidebarTab('ia')">IA</button>
             </div>
             <div class="sidebar-content" id="sidebarContent"></div>
         </div>
@@ -709,6 +790,7 @@
                         <span id="voiceName">Antônio</span>
                     </button>
                     <button class="pp-pill pp-pill--num" id="speedBtn" onclick="abrirFolha('velocidade')" aria-haspopup="listbox" aria-expanded="false" title="Velocidade da leitura">1×</button>
+                    <button class="pp-pill pp-pill--num" id="timerBtn" onclick="abrirFolha('timer')" aria-haspopup="listbox" aria-expanded="false" title="Timer para dormir">☾</button>
                 </div>
                 <button class="pp-collapse" onclick="recolherPlayer()" title="Recolher os controles" aria-label="Recolher os controles">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
@@ -739,6 +821,54 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="7 13 12 18 17 13"/><polyline points="7 6 12 11 17 6"/></svg>
         Ir para leitura
     </button>
+</div>
+
+
+<!-- ADICIONAR: arquivo, fotos, colar texto, link -->
+<div class="settings-overlay" id="addOverlay" onclick="if(event.target===this)fecharAdicionar()">
+    <div class="settings-panel">
+        <div class="settings-header">
+            <h3>Adicionar</h3>
+            <button class="btn-icon" onclick="fecharAdicionar()">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+        <div class="settings-section" id="addMenu">
+            <div class="add-opcoes">
+                <button class="add-opcao" onclick="document.getElementById('fileInput').click()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    <span><b>Arquivo</b><small>PDF, EPUB, Word, TXT, Markdown ou página salva. Também os arquivos do Drive, OneDrive e Dropbox que estão no aparelho.</small></span>
+                </button>
+                <button class="add-opcao" onclick="document.getElementById('fotoInput').click()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                    <span><b>Fotos de páginas</b><small>Livro físico: escolha as fotos na ordem. Elas viram um documento só, com o texto lido da imagem.</small></span>
+                </button>
+                <button class="add-opcao" onclick="mostrarAdicionar('texto')">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+                    <span><b>Colar texto</b><small>Um artigo, um e-mail, qualquer texto copiado.</small></span>
+                </button>
+                <button class="add-opcao" onclick="mostrarAdicionar('link')">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                    <span><b>Link</b><small>Página da web, ou link de arquivo no Google Drive, Google Docs, OneDrive ou Dropbox.</small></span>
+                </button>
+            </div>
+            <div class="add-dica" style="margin-top:12px">Também dá para arrastar arquivos para esta tela.</div>
+        </div>
+        <div class="settings-section" id="addTexto" style="display:none">
+            <button class="add-voltar" onclick="mostrarAdicionar('menu')">‹ Voltar</button>
+            <input class="add-campo" id="addTextoTitulo" placeholder="Título (opcional)" maxlength="200">
+            <div style="height:8px"></div>
+            <textarea class="add-campo" id="addTextoCorpo" placeholder="Cole o texto aqui"></textarea>
+            <div class="add-acoes"><button class="btn btn-primary" onclick="enviarTexto()">Adicionar</button></div>
+        </div>
+        <div class="settings-section" id="addLink" style="display:none">
+            <button class="add-voltar" onclick="mostrarAdicionar('menu')">‹ Voltar</button>
+            <input class="add-campo" id="addLinkUrl" type="url" inputmode="url" placeholder="https://" onkeydown="if(event.key==='Enter')enviarLink()">
+            <div class="add-dica">No Drive, OneDrive ou Dropbox, o arquivo precisa estar compartilhado como <b>«qualquer pessoa com o link»</b>. Pasta não serve: abra o arquivo e copie o link dele.</div>
+            <input class="add-campo" id="addLinkTitulo" placeholder="Título (opcional)" maxlength="200">
+            <div class="add-acoes"><button class="btn btn-primary" onclick="enviarLink()">Adicionar</button></div>
+        </div>
+    </div>
 </div>
 
 <!-- SETTINGS OVERLAY -->
@@ -1052,11 +1182,125 @@ async function handleLogout() {
     window.location.href = '/login';
 }
 
+// Arrastar arquivos para QUALQUER ponto da biblioteca (antes: só PDF, numa
+// área que nem aparecia). Dentro do leitor, soltar fotos acrescenta páginas.
 function setupDragDrop() {
-    const a = document.getElementById('uploadArea');
-    ['dragenter','dragover'].forEach(e => a.addEventListener(e, ev => { ev.preventDefault(); a.classList.add('dragover'); }));
-    ['dragleave','drop'].forEach(e => a.addEventListener(e, ev => { ev.preventDefault(); a.classList.remove('dragover'); }));
-    a.addEventListener('drop', ev => { const f=ev.dataTransfer.files[0]; if(f&&f.type==='application/pdf') handleFileUpload(f); });
+    const aviso = document.getElementById('soltaAqui');
+    let profundidade = 0;
+    const temArquivo = ev => Array.from(ev.dataTransfer?.types || []).includes('Files');
+    document.addEventListener('dragenter', ev => { if (!temArquivo(ev)) return; ev.preventDefault(); profundidade++; aviso.textContent = currentDoc && document.getElementById('reader').classList.contains('active') ? 'Solte para acrescentar páginas a este livro' : 'Solte para adicionar à biblioteca'; aviso.classList.add('on'); });
+    document.addEventListener('dragover', ev => { if (temArquivo(ev)) ev.preventDefault(); });
+    document.addEventListener('dragleave', ev => { if (!temArquivo(ev)) return; if (--profundidade <= 0) { profundidade = 0; aviso.classList.remove('on'); } });
+    document.addEventListener('drop', ev => {
+        if (!temArquivo(ev)) return;
+        ev.preventDefault(); profundidade = 0; aviso.classList.remove('on');
+        const arquivos = ev.dataTransfer.files;
+        if (!arquivos.length) return;
+        if (currentDoc && document.getElementById('reader').classList.contains('active')) acrescentarPaginas(arquivos);
+        else enviarArquivos(arquivos);
+    });
+}
+
+function abrirAdicionar() { mostrarAdicionar('menu'); document.getElementById('addOverlay').classList.add('active'); }
+function fecharAdicionar() { document.getElementById('addOverlay').classList.remove('active'); }
+function mostrarAdicionar(qual) {
+    document.getElementById('addMenu').style.display = qual === 'menu' ? '' : 'none';
+    document.getElementById('addTexto').style.display = qual === 'texto' ? '' : 'none';
+    document.getElementById('addLink').style.display = qual === 'link' ? '' : 'none';
+    if (qual === 'texto') setTimeout(() => document.getElementById('addTextoCorpo').focus(), 50);
+    if (qual === 'link') setTimeout(() => document.getElementById('addLinkUrl').focus(), 50);
+}
+
+// O servidor responde NA HORA (o documento nasce «preparando») e trabalha em
+// segundo plano; a biblioteca mostra o andamento. Nada de tela de espera
+// travada: um livro fotografado leva minutos.
+async function _postarEntrada(url, opcoes, rotulo) {
+    fecharAdicionar();
+    try {
+        const r = await fetch(url, opcoes);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || 'Não consegui adicionar');
+        showToast(`${rotulo}: preparando «${d.title}»`);
+        loadDocuments();
+        return d;
+    } catch (e) { showToast(e.message); return null; }
+}
+
+async function enviarArquivos(lista) {
+    const arquivos = Array.from(lista || []);
+    document.getElementById('fileInput').value = '';
+    document.getElementById('fotoInput').value = '';
+    if (!arquivos.length) return;
+    const fotos = arquivos.filter(f => (f.type || '').startsWith('image/') || /\.(heic|heif|jpe?g|png|webp|tiff?)$/i.test(f.name));
+    const fd = new FormData();
+    if (arquivos.length > 1 && fotos.length !== arquivos.length) {
+        // Vários documentos de uma vez: um envio por documento.
+        for (const f of arquivos) await enviarArquivos([f]);
+        return;
+    }
+    if (fotos.length > 1) fotos.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    (fotos.length > 1 ? fotos : arquivos).forEach(f => fd.append('files', f));
+    await _postarEntrada('/api/documents', { method: 'POST', body: fd }, fotos.length > 1 ? `${fotos.length} fotos` : 'Enviado');
+}
+
+async function enviarTexto() {
+    const texto = document.getElementById('addTextoCorpo').value;
+    const titulo = document.getElementById('addTextoTitulo').value;
+    if (!texto.trim()) { showToast('Cole um texto primeiro'); return; }
+    const d = await _postarEntrada('/api/documents/texto', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto, titulo }),
+    }, 'Texto');
+    if (d) { document.getElementById('addTextoCorpo').value = ''; document.getElementById('addTextoTitulo').value = ''; }
+}
+
+async function enviarLink() {
+    const url = document.getElementById('addLinkUrl').value.trim();
+    const titulo = document.getElementById('addLinkTitulo').value;
+    if (!/^https?:\/\//i.test(url)) { showToast('Cole um link começando com https://'); return; }
+    const d = await _postarEntrada('/api/documents/link', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, titulo }),
+    }, 'Link');
+    if (d) { document.getElementById('addLinkUrl').value = ''; document.getElementById('addLinkTitulo').value = ''; }
+}
+
+async function tentarDeNovo(id) {
+    const r = await fetch(`/api/documents/${id}/tentar-de-novo`, { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) showToast(d.detail || 'Não deu para tentar de novo');
+    loadDocuments();
+}
+
+// Fotos do capítulo de hoje entram NO FIM do livro aberto.
+async function acrescentarPaginas(lista) {
+    const arquivos = Array.from(lista || []);
+    document.getElementById('paginasInput').value = '';
+    if (!arquivos.length || !currentDoc) return;
+    arquivos.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const fd = new FormData();
+    arquivos.forEach(f => fd.append('files', f));
+    const docId = currentDoc.id, antes = currentDoc.total_pages;
+    const r = await fetch(`/api/documents/${docId}/paginas`, { method: 'POST', body: fd });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(d.detail || 'Não consegui acrescentar'); return; }
+    showToast(`Lendo ${arquivos.length} ${arquivos.length > 1 ? 'páginas novas' : 'página nova'}… pode continuar ouvindo`);
+    for (let i = 0; i < 900; i++) {                       // até ~30 min
+        await new Promise(ok => setTimeout(ok, 2000));
+        const det = await fetch(`/api/documents/${docId}`).then(x => x.json()).catch(() => null);
+        const doc = det?.document;
+        if (!doc || doc.status === 'acrescentando') continue;
+        if (!currentDoc || currentDoc.id !== docId) return;   // saiu do livro
+        const novas = (doc.total_pages || 0) - antes;
+        if (novas <= 0) { showToast(doc.status_detalhe || 'As páginas novas não entraram'); return; }
+        if (isPlaying) {
+            // Não interrompe a leitura: guarda os trechos novos e avisa.
+            currentChunks = det.chunks; currentDoc = doc; mapearSumarioNosTrechos();
+            showToast(`${novas} ${novas > 1 ? 'páginas novas entraram' : 'página nova entrou'} — aparecem ao reabrir`);
+        } else {
+            showToast(`${novas} ${novas > 1 ? 'páginas novas' : 'página nova'} no fim do livro`);
+            openDocument(docId);
+        }
+        return;
+    }
 }
 
 function showLoading(title, sub) {
@@ -1076,31 +1320,39 @@ function updateLoading(title, sub, pct) {
 }
 function hideLoading() { document.getElementById('loadingOverlay').classList.remove('active'); }
 
-async function handleFileUpload(file) {
-    if (!file || !file.name.toLowerCase().endsWith('.pdf')) { showToast('Apenas PDFs'); return; }
-    showLoading('Enviando PDF...', file.name);
-    const fd = new FormData(); fd.append('file', file);
-    try {
-        updateLoading('Processando...', 'Extraindo texto e gerando audio');
-        const r = await fetch('/api/documents', { method: 'POST', body: fd });
-        const d = await r.json();
-        if (!r.ok) throw new Error(d.detail || 'Erro ao processar PDF');
-        updateLoading('Pronto!', `"${d.title}" — ${d.total_chunks} trechos`, 100);
-        setTimeout(() => { hideLoading(); loadDocuments(); }, 800);
-    } catch (e) {
-        hideLoading();
-        showToast(e.message);
-    }
-    document.getElementById('fileInput').value = '';
-}
+// Compatibilidade: quem ainda chamar o nome antigo.
+function handleFileUpload(file) { return enviarArquivos(file ? [file] : []); }
 
+let _consultaBiblioteca = null;
 async function loadDocuments() {
+    clearTimeout(_consultaBiblioteca);
     try {
-        const r = await fetch('/api/documents');
+        const r = await fetch('/api/documents?estado=todos');
         if (!r.ok) { console.error('loadDocuments:', r.status); return; }
         const d = await r.json();
-        renderDocuments(d.documents || []);
+        const docs = d.documents || [];
+        renderDocuments(docs);
+        // Enquanto houver livro sendo preparado, a biblioteca se atualiza sozinha.
+        if (docs.some(x => x.status === 'processando' || x.status === 'acrescentando')) {
+            _consultaBiblioteca = setTimeout(() => {
+                if (!document.getElementById('libraryView').classList.contains('hidden')) loadDocuments();
+            }, 2000);
+        }
     } catch (e) { console.error('loadDocuments:', e); }
+}
+
+function estadoDoLivro(doc) {
+    const st = doc.status || 'pronto';
+    if (st === 'erro') {
+        return `<div class="book-estado erro"><span>${esc(doc.status_detalhe || 'Não deu para preparar')}</span>
+            <button class="mini-btn" onclick="event.stopPropagation();tentarDeNovo('${doc.id}')">Tentar de novo</button></div>`;
+    }
+    if (st !== 'processando') return '';
+    const tot = Number(doc.progresso_total) || 0, at = Number(doc.progresso_atual) || 0;
+    const barra = tot > 0
+        ? `<div class="barra"><i style="width:${Math.round(at / tot * 100)}%"></i></div>`
+        : `<div class="barra indet"><i></i></div>`;
+    return `<div class="book-estado"><span>${esc(doc.status_detalhe || 'Preparando')}</span>${barra}</div>`;
 }
 
 function renderDocuments(docs) {
@@ -1113,15 +1365,19 @@ function renderDocuments(docs) {
         // hostil rodar script com a origem do app e ler o token do
         // localStorage. O id vai pelo mesmo caminho e é validado à parte.
         const id = /^[a-f0-9-]{6,40}$/i.test(String(doc.id)) ? doc.id : '';
-        return `<div class="book-card" onclick="openDocument('${id}')">
+        const st = doc.status || 'pronto';
+        const pronto = st === 'pronto' || st === 'acrescentando';
+        const estado = estadoDoLivro({ ...doc, id });
+        return `<div class="book-card${st === 'processando' ? ' preparando' : ''}${st === 'erro' ? ' com-erro' : ''}" onclick="${pronto ? `openDocument('${id}')` : ''}">
             <button class="book-delete" onclick="event.stopPropagation();deleteDoc('${id}',this.closest('.book-card').querySelector('.book-title').textContent)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
             <div class="book-cover-wrap">
-                <img src="/api/covers/${id}.png" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
-                <div class="book-cover-fallback" style="display:none;background:${esc(doc.cover_color)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div>
+                ${st === 'pronto' || st === 'acrescentando' ? `<img src="/api/covers/${id}.png" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">` : ''}
+                <div class="book-cover-fallback" style="display:${st === 'pronto' || st === 'acrescentando' ? 'none' : 'flex'};background:${esc(doc.cover_color)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div>
                 ${pct>0?`<div class="book-progress-bar"><div class="book-progress-fill" style="width:${pct}%"></div></div>`:''}
+                ${estado}
             </div>
             <div class="book-title">${esc(doc.title)}</div>
-            <div class="book-meta">${Number(doc.total_pages)||0} pag.</div>
+            <div class="book-meta">${pronto ? `${Number(doc.total_pages)||0} pag.` : (st === 'erro' ? 'com erro' : 'preparando…')}${st === 'acrescentando' ? ' · lendo páginas novas' : ''}${doc.status_detalhe && pronto && st === 'pronto' ? ` · <span title="${esc(doc.status_detalhe)}">aviso</span>` : ''}</div>
         </div>`;
     }).join('')}</div>`;
 }
@@ -2088,6 +2344,14 @@ audio.addEventListener('ended', async () => {
     document.querySelectorAll('.pdf-hl-svg path').forEach(p => p.setAttribute('d', ''));
     lastPdfHighlightIdx = -1;
     if (currentChunkIndex < currentChunks.length - 1) {
+        if (timerPedeParadaNaTroca(currentChunkIndex, currentChunkIndex + 1)) {
+            currentChunkIndex++;
+            updateUI();
+            isPlaying = false; updatePlayButton(); salvarProgresso();
+            ligarTimer(0);
+            showToast('Fim do capítulo — leitura pausada');
+            return;
+        }
         currentChunkIndex++;
         isPlaying = true; // garantir intenção de continuar tocando
         updateUI();
@@ -2227,7 +2491,9 @@ function setSpeed(s) {
 // === FOLHA DE ESCOLHA (voz e velocidade) ===
 // Mesmo papel da sheet do app: nenhum <select> nativo, que desenharia com o
 // chrome do sistema e destoaria da fonte da casa.
-const VELOCIDADES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const VELOCIDADES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
+// Timer para dormir: minutos, ou 'capitulo' (para no fim do capítulo atual).
+const TIMERS = [0, 5, 10, 15, 30, 45, 60, 'capitulo'];
 let folhaAberta = null;
 
 async function abrirFolha(tipo) {
@@ -2238,33 +2504,51 @@ async function abrirFolha(tipo) {
 
     if (tipo === 'voz' && !voiceList.length) await loadVoices();
 
-    const itens = tipo === 'voz'
-        ? voiceList.map(v => ({
+    let itens;
+    if (tipo === 'voz') {
+        itens = voiceList.map(v => ({
             valor: v.name,
+            grupo: v.idioma || 'Português (Brasil)',
             rotulo: v.label || rotuloDaVoz(v.name),
             // O aviso vem do servidor (a voz do Kokoro demora 3x mais para
             // gerar). Dizer ANTES de escolher, não depois de esperar.
             sub: [v.gender, v.aviso].filter(Boolean).join(' · '),
             ativo: v.name === selectedVoice,
-        }))
-        : VELOCIDADES.map(v => ({
+        }));
+    } else if (tipo === 'timer') {
+        itens = TIMERS.map(t => ({
+            valor: t,
+            rotulo: t === 0 ? 'Desligado' : (t === 'capitulo' ? 'Fim do capítulo' : `${t} min`),
+            sub: t === timerModo && timerFim ? `faltam ${Math.max(1, Math.round((timerFim - Date.now()) / 60000))} min` : '',
+            ativo: t === timerModo,
+        }));
+    } else {
+        itens = VELOCIDADES.map(v => ({
             valor: v,
             rotulo: v + '×',
             sub: v === 1 ? 'normal' : '',
             ativo: v === currentSpeed,
         }));
+    }
 
-    titulo.textContent = tipo === 'voz' ? 'Voz' : 'Velocidade';
-    lista.innerHTML = itens.map(i => `
+    titulo.textContent = tipo === 'voz' ? 'Voz' : (tipo === 'timer' ? 'Timer para dormir' : 'Velocidade');
+    let grupoAtual = null;
+    lista.innerHTML = itens.map(i => {
+        let cabeca = '';
+        // Vozes agrupadas por idioma: a de um idioma lê qualquer texto COMO
+        // se fosse daquele idioma, e a pessoa precisa achar a do livro.
+        if (i.grupo && i.grupo !== grupoAtual) { grupoAtual = i.grupo; cabeca = `<div class="pp-sheet-grupo">${esc(i.grupo)}</div>`; }
+        return `${cabeca}
         <button class="pp-sheet-item${i.ativo ? ' active' : ''}" role="option" aria-selected="${i.ativo}"
                 onclick="escolherNaFolha('${tipo}', ${typeof i.valor === 'string' ? `'${i.valor}'` : i.valor})">
-            <span>${i.rotulo}${i.sub ? ` <span class="sub">${i.sub}</span>` : ''}</span>
+            <span>${esc(i.rotulo)}${i.sub ? ` <span class="sub">${esc(i.sub)}</span>` : ''}</span>
             ${i.ativo ? '<span class="check">✓</span>' : ''}
-        </button>`).join('');
+        </button>`;
+    }).join('');
 
     fundo.classList.add('open');
     folhaAberta = tipo;
-    document.getElementById(tipo === 'voz' ? 'voiceBtn' : 'speedBtn')?.setAttribute('aria-expanded', 'true');
+    document.getElementById(tipo === 'voz' ? 'voiceBtn' : (tipo === 'timer' ? 'timerBtn' : 'speedBtn'))?.setAttribute('aria-expanded', 'true');
     resetPlayerIdle();
 }
 
@@ -2273,6 +2557,7 @@ function fecharFolha(e) {
     document.getElementById('ppSheet')?.classList.remove('open');
     document.getElementById('voiceBtn')?.setAttribute('aria-expanded', 'false');
     document.getElementById('speedBtn')?.setAttribute('aria-expanded', 'false');
+    document.getElementById('timerBtn')?.setAttribute('aria-expanded', 'false');
     folhaAberta = null;
     resetPlayerIdle();
 }
@@ -2280,7 +2565,45 @@ function fecharFolha(e) {
 async function escolherNaFolha(tipo, valor) {
     fecharFolha();
     if (tipo === 'velocidade') { setSpeed(valor); return; }
+    if (tipo === 'timer') { ligarTimer(valor); return; }
     await aplicarVoz(valor);
+}
+
+// =========================================================================
+// TIMER PARA DORMIR
+// Por minutos: um relógio só, que pausa. «Fim do capítulo»: a passagem de um
+// trecho para o seguinte confere se o capítulo mudou (o mesmo
+// indiceNoSumario que acende o item da lateral) e pausa ali.
+// =========================================================================
+let timerModo = 0, timerFim = 0, _timerId = null, _timerTick = null;
+
+function ligarTimer(modo) {
+    clearTimeout(_timerId); clearInterval(_timerTick);
+    timerModo = modo; timerFim = 0;
+    const b = document.getElementById('timerBtn');
+    if (modo === 0) { b.textContent = '☾'; b.classList.remove('timer-on'); showToast('Timer desligado'); return; }
+    b.classList.add('timer-on');
+    if (modo === 'capitulo') { b.textContent = '☾ cap.'; showToast('Para no fim do capítulo'); return; }
+    timerFim = Date.now() + modo * 60000;
+    const atualiza = () => {
+        const falta = Math.max(0, Math.ceil((timerFim - Date.now()) / 60000));
+        b.textContent = `☾ ${falta}`;
+    };
+    atualiza();
+    _timerTick = setInterval(atualiza, 15000);
+    _timerId = setTimeout(() => {
+        if (isPlaying) pauseAudio();
+        ligarTimer(0);
+        showToast('Timer: leitura pausada');
+    }, modo * 60000);
+    showToast(`Para em ${modo} min`);
+}
+
+function timerPedeParadaNaTroca(deIndice, paraIndice) {
+    if (timerModo !== 'capitulo' || !tocData.length) return false;
+    const de = currentChunks[deIndice], para = currentChunks[paraIndice];
+    if (!de || !para) return false;
+    return capituloDoTrecho(deIndice) !== capituloDoTrecho(paraIndice);
 }
 
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && folhaAberta) fecharFolha(); });
@@ -2402,6 +2725,49 @@ function indiceNoSumario(page) {
     return -1;
 }
 
+// Em livro diagramado pelo Echo (Word, EPUB, texto) dois capítulos curtos
+// podem começar na MESMA página — e pela página o player diria «Capítulo 2»
+// ainda lendo o 1. Então cada entrada do sumário ganha o TRECHO onde começa:
+// o primeiro, a partir da página dela, cujo texto abre com o título.
+// Sem achar o título, fica o primeiro trecho da página (o comportamento antigo).
+const _normTitulo = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+let _tocTrechos = null;   // [índice do trecho onde cada entrada começa] ou null
+
+function mapearSumarioNosTrechos() {
+    _tocTrechos = null;
+    if (!tocData.length || !currentChunks.length) return;
+    const mapa = [];
+    let desde = 0;
+    for (const e of tocData) {
+        const pag = Number(e.page) || 1;
+        const tit = _normTitulo(e.title).slice(0, 60);
+        let primeiroDaPagina = -1, achado = -1;
+        for (let j = desde; j < currentChunks.length; j++) {
+            const c = currentChunks[j];
+            if (c.page < pag) continue;
+            if (c.page > pag && primeiroDaPagina >= 0) break;
+            if (primeiroDaPagina < 0) primeiroDaPagina = j;
+            if (tit && _normTitulo(c.text).startsWith(tit)) { achado = j; break; }
+        }
+        const k = achado >= 0 ? achado : primeiroDaPagina;
+        if (k < 0) return;   // sumário e trechos não batem: fica a página
+        mapa.push(k);
+        desde = k;
+    }
+    _tocTrechos = mapa;
+}
+
+// O capítulo de um TRECHO: pelo mapa quando ele existe, senão pela página.
+function capituloDoTrecho(idx) {
+    const ch = currentChunks[idx];
+    if (!ch) return -1;
+    if (_tocTrechos && _tocTrechos.length === tocData.length) {
+        for (let i = _tocTrechos.length - 1; i >= 0; i--) if (_tocTrechos[i] <= idx) return i;
+        return -1;
+    }
+    return indiceNoSumario(ch.page);
+}
+
 function updateChapterDisplay() {
     const el = document.getElementById('ppChapterText');
     if (!el || !currentChunks.length) return;
@@ -2409,7 +2775,7 @@ function updateChapterDisplay() {
     if (!chunk) return;
     const page = chunk.page;
     // Estilo Speechify: só nome do capítulo (ou "pág X" se sem TOC)
-    const i = indiceNoSumario(page);
+    const i = capituloDoTrecho(currentChunkIndex);
     el.textContent = i >= 0 ? tocData[i].title : `Página ${page}`;
     marcarTocAtivo(page);
     anunciarNaTelaDeBloqueio();
@@ -2447,7 +2813,9 @@ function toggleSidebar() { document.getElementById('readerSidebar').classList.to
 
 function setSidebarTab(tab) {
     sidebarTab = tab;
-    document.querySelectorAll('.sidebar-tab').forEach((t,i) => t.classList.toggle('active', (tab==='toc' && i===0) || (tab==='thumbs' && i===1)));
+    document.querySelectorAll('.sidebar-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+    // Notas e IA precisam de mais largura que a lista de capítulos.
+    document.getElementById('readerSidebar').classList.toggle('larga', tab === 'notas' || tab === 'ia');
     renderSidebar();
 }
 
@@ -2459,7 +2827,9 @@ async function loadToc() {
     sidebarTab = 'toc';
     tocData = [];
     _tocAtivo = -1;
+    marcadores = []; _marcadoresDoc = null; iaEscopo = 'livro'; clearTimeout(_iaConsulta);
     try { const r = await fetch(`/api/documents/${currentDoc.id}/toc`); const d = await r.json(); tocData = d.toc || []; } catch { tocData = []; }
+    mapearSumarioNosTrechos();
     setSidebarTab('toc');
     updateChapterDisplay();   // o rótulo do player nasceu "Página 1" à espera disto
 }
@@ -2474,6 +2844,8 @@ function esc(s) {
 
 function renderSidebar() {
     const sc = document.getElementById('sidebarContent');
+    if (sidebarTab === 'notas') { renderNotas(); return; }
+    if (sidebarTab === 'ia') { renderIa(); return; }
     if (sidebarTab === 'toc') {
         if (!tocData.length) {
             sc.innerHTML = '<div style="padding:20px;text-align:center;font-size:12px;color:var(--mist)">Sem índice disponível</div>';
@@ -2504,6 +2876,244 @@ function renderSidebar() {
     }
 }
 
+
+// =========================================================================
+// MARCADORES E NOTAS
+// O marcador guarda o TRECHO (o que o player conhece) e a PÁGINA (o que a
+// pessoa reconhece). Ir até ele não sai tocando: posiciona e espera o play.
+// =========================================================================
+let marcadores = [], _marcadoresDoc = null;
+
+async function carregarMarcadores() {
+    if (!currentDoc) return;
+    const docId = currentDoc.id;
+    try {
+        const d = await fetch(`/api/documents/${docId}/marcadores`).then(r => r.json());
+        if (currentDoc?.id !== docId) return;
+        marcadores = d.marcadores || []; _marcadoresDoc = docId;
+    } catch { marcadores = []; }
+}
+
+async function renderNotas() {
+    const sc = document.getElementById('sidebarContent');
+    if (_marcadoresDoc !== currentDoc?.id) { sc.innerHTML = '<div class="painel"><div class="ia-espera">Carregando</div></div>'; await carregarMarcadores(); }
+    if (sidebarTab !== 'notas') return;
+    const itens = marcadores.map(m => `
+        <div class="marcador" data-id="${esc(m.id)}">
+            <div class="topo"><span>Página ${Number(m.pagina) || 1}</span>
+                <span><button class="mini-btn" onclick="irParaMarcador(${Number(m.chunk_index) || 0})">Ir</button>
+                <button class="mini-btn" onclick="apagarMarcador('${esc(m.id)}')" title="Apagar">✕</button></span></div>
+            <div class="trecho" onclick="irParaMarcador(${Number(m.chunk_index) || 0})">${esc(m.trecho)}</div>
+            <textarea placeholder="Sua nota…" onchange="salvarNota('${esc(m.id)}', this.value)">${esc(m.nota || '')}</textarea>
+        </div>`).join('');
+    sc.innerHTML = `<div class="painel">
+        <button class="mini-btn primario" onclick="marcarTrechoAtual()">＋ Marcar o trecho atual</button>
+        ${itens || '<div class="vazio">Nenhum marcador ainda.<br>Marque o trecho que está tocando para voltar nele depois e anotar o que pensou.</div>'}
+    </div>`;
+}
+
+async function marcarTrechoAtual() {
+    if (!currentDoc) return;
+    const r = await fetch(`/api/documents/${currentDoc.id}/marcadores`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chunk_index: currentChunkIndex }),
+    });
+    if (!r.ok) { showToast('Não consegui marcar'); return; }
+    await carregarMarcadores();
+    showToast('Trecho marcado');
+    if (sidebarTab === 'notas') renderNotas();
+}
+
+async function salvarNota(id, nota) {
+    const r = await fetch(`/api/marcadores/${id}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nota }),
+    });
+    if (r.ok) { const m = marcadores.find(x => x.id === id); if (m) m.nota = nota; showToast('Nota salva'); }
+    else showToast('Não consegui salvar a nota');
+}
+
+async function apagarMarcador(id) {
+    if (!confirm('Apagar este marcador?')) return;
+    await fetch(`/api/marcadores/${id}`, { method: 'DELETE' });
+    marcadores = marcadores.filter(x => x.id !== id);
+    renderNotas();
+}
+
+function irParaMarcador(i) {
+    if (i < 0 || i >= currentChunks.length) return;
+    if (isPlaying) { goToChunk(i); return; }
+    currentChunkIndex = i;
+    prefetchCache = {};
+    updateUI();
+    loadChunkText(i).catch(() => {});
+    const ch = currentChunks[i];
+    if (ch) goToPage(ch.page);
+    salvarProgresso();
+}
+
+// =========================================================================
+// IA — resumo, perguntar ao livro, quiz e podcast (src/ia.py no servidor)
+// Toda página citada pela IA vira link para a página: é como a pessoa confere
+// que a resposta veio do livro e não da cabeça do modelo.
+// =========================================================================
+let iaLigada = null, iaEscopo = 'livro', iaAba = 'resumo';
+let iaConversa = {};          // por documento: [{pergunta, resposta, paginas, no_livro}]
+let _iaConsulta = null;
+
+function escopoDoCapitulo() {
+    const ch = currentChunks[currentChunkIndex];
+    if (!ch || !tocData.length) return null;
+    const i = capituloDoTrecho(currentChunkIndex);
+    if (i < 0) return null;
+    const ini = Number(tocData[i].page) || 1;
+    let fim = currentDoc.total_pages;
+    for (let j = i + 1; j < tocData.length; j++) {
+        const p = Number(tocData[j].page) || 0;
+        if (p > ini) { fim = p - 1; break; }
+    }
+    return { valor: `paginas:${ini}-${Math.max(ini, fim)}`, titulo: tocData[i].title, ini, fim: Math.max(ini, fim) };
+}
+
+function iaLinkPaginas(html) {
+    // (p. 12) · (p. 12–14) · (págs. 3 e 5) → link para a primeira página citada
+    return html.replace(/\(p(?:ág)?s?\.\s*(\d{1,5})([^)]*)\)/gi,
+        (m, p) => `<a class="ia-pag" onclick="goToPage(${Number(p)})">${m}</a>`);
+}
+
+function iaMarkdown(texto) {
+    const linhas = esc(texto || '').split('\n');
+    let html = '', lista = null;
+    const fecha = () => { if (lista) { html += `</${lista}>`; lista = null; } };
+    for (const bruta of linhas) {
+        const l = bruta.trim();
+        if (!l) { fecha(); continue; }
+        let m;
+        if ((m = l.match(/^#{1,4}\s+(.*)$/))) { fecha(); html += `<h4>${m[1]}</h4>`; continue; }
+        if ((m = l.match(/^[-*•]\s+(.*)$/))) { if (lista !== 'ul') { fecha(); html += '<ul>'; lista = 'ul'; } html += `<li>${m[1]}</li>`; continue; }
+        if ((m = l.match(/^\d+[.)]\s+(.*)$/))) { if (lista !== 'ol') { fecha(); html += '<ol>'; lista = 'ol'; } html += `<li>${m[1]}</li>`; continue; }
+        fecha(); html += `<p>${l}</p>`;
+    }
+    fecha();
+    return iaLinkPaginas(html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>'));
+}
+
+async function renderIa() {
+    const sc = document.getElementById('sidebarContent');
+    if (iaLigada === null) {
+        try { iaLigada = !!(await fetch('/api/ia/status').then(r => r.json())).ligada; } catch { iaLigada = false; }
+    }
+    if (sidebarTab !== 'ia') return;
+    if (!iaLigada) {
+        sc.innerHTML = '<div class="painel"><div class="vazio">A IA ainda não está ligada neste servidor.<br>Quando estiver, aqui ficam o resumo, as perguntas ao livro, o quiz e o podcast.</div></div>';
+        return;
+    }
+    const cap = escopoDoCapitulo();
+    if (iaEscopo !== 'livro' && (!cap || cap.valor !== iaEscopo)) iaEscopo = cap ? cap.valor : 'livro';
+    const abas = [['resumo', 'Resumo'], ['perguntar', 'Perguntar'], ['quiz', 'Quiz'], ['podcast', 'Podcast']];
+    sc.innerHTML = `<div class="painel">
+        <h5>Sobre</h5>
+        <div class="ia-escopo">
+            <button class="mini-btn${iaEscopo === 'livro' ? ' on' : ''}" onclick="iaEscopo='livro';renderIa()">Livro inteiro</button>
+            <button class="mini-btn${iaEscopo !== 'livro' ? ' on' : ''}" ${cap ? '' : 'disabled'} title="${cap ? esc(cap.titulo) : 'Este livro não tem capítulos marcados'}"
+                onclick="iaEscopo='${cap ? cap.valor : 'livro'}';renderIa()">Capítulo atual${cap ? ` (p. ${cap.ini}–${cap.fim})` : ''}</button>
+        </div>
+        <div class="ia-escopo">${abas.map(([k, r]) => `<button class="mini-btn${iaAba === k ? ' on' : ''}" onclick="iaAba='${k}';renderIa()">${r}</button>`).join('')}</div>
+        <div class="ia-saida" id="iaSaida"></div>
+    </div>`;
+    if (iaAba === 'perguntar') renderPerguntar(); else carregarIa(iaAba, false);
+}
+
+function _iaSaida() { return document.getElementById('iaSaida'); }
+
+async function carregarIa(tipo, pedir, refazer) {
+    clearTimeout(_iaConsulta);
+    const docId = currentDoc.id, escopo = iaEscopo;
+    let d;
+    try {
+        d = pedir
+            ? await fetch(`/api/documents/${docId}/ia/${tipo}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ escopo, refazer: !!refazer }) }).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.detail || 'Erro'); return j; })
+            : await fetch(`/api/documents/${docId}/ia/${tipo}?escopo=${encodeURIComponent(escopo)}`).then(r => r.json());
+    } catch (e) { d = { status: 'erro', erro: e.message }; }
+    if (sidebarTab !== 'ia' || iaAba !== tipo || iaEscopo !== escopo || currentDoc?.id !== docId) return;
+    const saida = _iaSaida(); if (!saida) return;
+    const nomes = { resumo: 'o resumo', quiz: 'o quiz', podcast: 'o podcast' };
+    const botao = (rotulo, refazerB) => `<button class="mini-btn primario" onclick="carregarIa('${tipo}', true, ${refazerB})">${rotulo}</button>`;
+    if (d.status === 'vazio') { saida.innerHTML = botao(`Gerar ${nomes[tipo]}`, false) + (tipo === 'podcast' ? '<div class="add-dica">Duas vozes conversando sobre o trecho, 6 a 8 minutos. Leva alguns minutos para ficar pronto.</div>' : ''); return; }
+    if (d.status === 'gerando') {
+        saida.innerHTML = `<div class="ia-espera">Gerando ${nomes[tipo]}… pode continuar ouvindo</div>`;
+        _iaConsulta = setTimeout(() => carregarIa(tipo, false), 2500);
+        return;
+    }
+    if (d.status === 'erro') { saida.innerHTML = `<div class="ia-erro">${esc(d.erro || 'Não deu certo')}</div>` + botao('Tentar de novo', true); return; }
+    const refazerBtn = `<button class="mini-btn" onclick="if(confirm('Gerar de novo? Usa outra chamada da IA.'))carregarIa('${tipo}', true, true)">Gerar de novo</button>`;
+    if (tipo === 'resumo') saida.innerHTML = iaMarkdown(d.texto) + refazerBtn;
+    else if (tipo === 'quiz') renderQuiz(d.perguntas || [], refazerBtn);
+    else {
+        const src = `/api/documents/${docId}/ia/podcast.mp3?escopo=${encodeURIComponent(escopo)}`;
+        saida.innerHTML = `<b>${esc(d.titulo || 'Podcast')}</b>
+            <audio controls preload="metadata" src="${src}" style="width:100%" onplay="if(isPlaying)pauseAudio()"></audio>
+            <details><summary style="cursor:pointer;font-size:12px;color:var(--slate)">Roteiro</summary>
+            ${(d.falas || []).map(f => `<p style="margin-top:6px"><b>${f.quem === 'A' ? 'Francisca' : 'Antônio'}:</b> ${esc(f.texto)}</p>`).join('')}</details>
+            ${refazerBtn}`;
+    }
+}
+
+function renderQuiz(perguntas, rodape) {
+    const saida = _iaSaida();
+    saida.innerHTML = perguntas.map((q, qi) => `
+        <div class="quiz-q" data-q="${qi}">
+            <b>${qi + 1}. ${esc(q.pergunta)}</b>
+            ${q.opcoes.map((o, oi) => `<button class="quiz-op" onclick="responderQuiz(this, ${qi}, ${oi}, ${Number(q.correta)})">${esc(o)}</button>`).join('')}
+            <div class="quiz-exp" style="display:none">${esc(q.explicacao)} <a class="ia-pag" onclick="goToPage(${Number(q.pagina) || 1})">(p. ${Number(q.pagina) || 1})</a></div>
+        </div>`).join('') + rodape;
+}
+
+function responderQuiz(botao, qi, oi, certa) {
+    const caixa = botao.closest('.quiz-q');
+    if (caixa.dataset.respondida) return;
+    caixa.dataset.respondida = '1';
+    caixa.querySelectorAll('.quiz-op').forEach((b, i) => {
+        if (i === certa) b.classList.add('certa');
+        else if (i === oi) b.classList.add('errada');
+    });
+    caixa.querySelector('.quiz-exp').style.display = '';
+}
+
+function renderPerguntar() {
+    const saida = _iaSaida(); if (!saida) return;
+    const hist = iaConversa[currentDoc.id] || [];
+    saida.innerHTML = `<div class="conversa" id="iaConversa">${hist.map(h => `
+            <div class="eu">${esc(h.pergunta)}</div>
+            <div class="ela${h.no_livro === false ? ' fora' : ''}">${h.erro ? `<span class="ia-erro">${esc(h.erro)}</span>` : iaMarkdown(h.resposta || '')}</div>`).join('')
+        || '<div class="vazio">Pergunte qualquer coisa sobre o livro. A resposta cita as páginas.</div>'}</div>
+        <div class="pergunta-linha"><input class="add-campo" id="iaPergunta" placeholder="Ex.: qual a ideia central do capítulo?" onkeydown="if(event.key==='Enter')perguntarIa()">
+        <button class="mini-btn primario" id="iaPerguntarBtn" onclick="perguntarIa()">Perguntar</button></div>`;
+}
+
+async function perguntarIa() {
+    const campo = document.getElementById('iaPergunta');
+    const pergunta = (campo?.value || '').trim();
+    if (!pergunta || !currentDoc) return;
+    const docId = currentDoc.id;
+    const hist = iaConversa[docId] = iaConversa[docId] || [];
+    const item = { pergunta };
+    hist.push(item);
+    renderPerguntar();
+    const conversa = document.getElementById('iaConversa');
+    conversa.insertAdjacentHTML('beforeend', '<div class="ia-espera" id="iaPensando">Lendo o livro…</div>');
+    document.getElementById('iaPerguntarBtn').disabled = true;
+    try {
+        const r = await fetch(`/api/documents/${docId}/ia/perguntar`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pergunta, escopo: iaEscopo, historico: hist.slice(0, -1).filter(h => h.resposta).map(h => ({ pergunta: h.pergunta, resposta: h.resposta })) }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || 'Erro');
+        Object.assign(item, d);
+    } catch (e) { item.erro = e.message; }
+    if (sidebarTab === 'ia' && iaAba === 'perguntar' && currentDoc?.id === docId) renderPerguntar();
+}
+
 // =========================================================================
 // O SUMÁRIO ACOMPANHA A LEITURA
 //
@@ -2532,7 +3142,10 @@ let _sumarioNaMao = false, _sumarioNaMaoTimer = null;
 
 function marcarTocAtivo(page) {
     if (sidebarTab !== 'toc' || !tocData.length) return;
-    const idx = indiceNoSumario(page);
+    // O trecho tocando decide (dois capítulos na mesma página); a página só
+    // quando quem chama é a rolagem e o trecho atual não está nela.
+    const ch = currentChunks[currentChunkIndex];
+    const idx = ch && ch.page === page ? capituloDoTrecho(currentChunkIndex) : indiceNoSumario(page);
     if (idx < 0 || idx === _tocAtivo) return;   // só mexe quando muda de verdade
     _tocAtivo = idx;
 
@@ -3231,7 +3844,7 @@ async function handleTextLayerClick(pageNum, clickedSpan, textLayerDiv, clienteX
 // === VOZES ===
 async function loadVoices() {
     try {
-        const r = await fetch('/api/voices?language=pt-BR');
+        const r = await fetch('/api/voices?language=todas');
         const d = await r.json();
         voiceList = d.voices || [];
         if (d.selected) selectedVoice = d.selected;

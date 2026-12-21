@@ -81,6 +81,43 @@ VOZES_EDGE = [
      "aviso": "às vezes escorrega para o inglês"},
 ]
 
+# =========================================================================
+# OUTROS IDIOMAS (21/12/2026) — para quem lê livro em inglês, espanhol etc.
+#
+# Cada uma foi TESTADA falando uma frase no próprio idioma (21/12/2026):
+# todas devolveram áudio em 1,5 a 3 s. Ficou de fora a en-US-AndrewNeural,
+# que aparece na lista da Microsoft mas devolveu `NoAudioReceived` duas vezes
+# (com texto em português e em inglês) — voz listada não é voz que fala.
+# 🚨 A voz de um idioma lê o texto como se fosse daquele idioma: português
+# lido pela voz espanhola sai com sotaque e pronúncia errada. A tela agrupa
+# por idioma para a pessoa escolher a do livro.
+# =========================================================================
+VOZES_OUTROS_IDIOMAS = [
+    {"name": "en-US-AvaNeural", "label": "Ava", "gender": "Feminina", "locale": "en-US"},
+    {"name": "en-US-EmmaNeural", "label": "Emma", "gender": "Feminina", "locale": "en-US"},
+    {"name": "en-US-BrianNeural", "label": "Brian", "gender": "Masculina", "locale": "en-US"},
+    {"name": "en-GB-HollieNeural", "label": "Hollie", "gender": "Feminina", "locale": "en-GB"},
+    {"name": "en-GB-OliverNeural", "label": "Oliver", "gender": "Masculina", "locale": "en-GB"},
+    {"name": "es-ES-XimenaNeural", "label": "Ximena", "gender": "Feminina", "locale": "es-ES"},
+    {"name": "es-ES-AlvaroNeural", "label": "Álvaro", "gender": "Masculina", "locale": "es-ES"},
+    {"name": "es-MX-DaliaNeural", "label": "Dalia", "gender": "Feminina", "locale": "es-MX"},
+    {"name": "es-MX-JorgeNeural", "label": "Jorge", "gender": "Masculina", "locale": "es-MX"},
+    {"name": "fr-FR-YvetteNeural", "label": "Yvette", "gender": "Feminina", "locale": "fr-FR"},
+    {"name": "fr-FR-YvesNeural", "label": "Yves", "gender": "Masculina", "locale": "fr-FR"},
+    {"name": "de-DE-TanjaNeural", "label": "Tanja", "gender": "Feminina", "locale": "de-DE"},
+    {"name": "de-DE-ChristophNeural", "label": "Christoph", "gender": "Masculina", "locale": "de-DE"},
+    {"name": "it-IT-IsabellaNeural", "label": "Isabella", "gender": "Feminina", "locale": "it-IT"},
+    {"name": "it-IT-DiegoNeural", "label": "Diego", "gender": "Masculina", "locale": "it-IT"},
+]
+for _v in VOZES_OUTROS_IDIOMAS:
+    _v["motor"] = "edge"
+
+IDIOMAS = {
+    "pt-BR": "Português (Brasil)", "en-US": "Inglês (EUA)", "en-GB": "Inglês (Reino Unido)",
+    "es-ES": "Espanhol (Espanha)", "es-MX": "Espanhol (México)", "fr-FR": "Francês",
+    "de-DE": "Alemão", "it-IT": "Italiano",
+}
+
 # Kokoro tem três em português: pf_dora, pm_alex e pm_santa. A Dora é a que já
 # fala pelo Tier Agent — mesma voz, mesma casa.
 VOZES_KOKORO = [
@@ -88,8 +125,43 @@ VOZES_KOKORO = [
 ]
 
 VOZES_PT_BR = VOZES_EDGE + (VOZES_KOKORO if KOKORO_URL else [])
-NOMES_VALIDOS = {v["name"] for v in VOZES_PT_BR}
-VOZ_PADRAO = VOICE if VOICE in NOMES_VALIDOS else "pt-BR-AntonioNeural"
+TODAS_AS_VOZES = VOZES_PT_BR + VOZES_OUTROS_IDIOMAS
+NOMES_VALIDOS = {v["name"] for v in TODAS_AS_VOZES}
+VOZ_PADRAO = VOICE if VOICE in NOMES_VALIDOS and not VOICE.startswith(PREFIXO_KOKORO) else "pt-BR-AntonioNeural"
+
+# =========================================================================
+# 🚨 A DORA SÓ APARECE SE O KOKORO RESPONDE (21/12/2026)
+#
+# O container `kokoro-tts` saiu (código 137) em out/2026 e a env KOKORO_URL
+# continuou definida: a Dora seguia na lista, e quem a escolhesse tomava erro
+# em todo trecho. Agora a lista pergunta ao motor (2 s de prazo, resposta
+# guardada por 60 s) e a geração cai na voz padrão se ele não responder — o
+# livro continua sendo lido, com outra voz.
+# =========================================================================
+_KOKORO_CACHE_S = 60
+_kokoro_estado: dict = {"vivo": False, "quando": -1e9}
+
+
+async def kokoro_disponivel() -> bool:
+    if not KOKORO_URL:
+        return False
+    import time
+
+    agora = time.monotonic()
+    if agora - _kokoro_estado["quando"] < _KOKORO_CACHE_S:
+        return _kokoro_estado["vivo"]
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=2.0) as c:
+            r = await c.get(KOKORO_URL + "/health")
+        vivo = r.status_code < 500
+    except Exception:
+        vivo = False
+    if vivo != _kokoro_estado["vivo"]:
+        logger.warning("KOKORO %s", "respondeu" if vivo else "não responde — Dora fora da lista")
+    _kokoro_estado.update(vivo=vivo, quando=agora)
+    return vivo
 
 
 def e_kokoro(nome: str | None) -> bool:
@@ -116,6 +188,8 @@ async def generate_audio(text: str, chunk_id: str, rate: str = "+0%", pitch: str
     # está errado é o cache servindo arquivo de outra voz. O .json de word
     # boundaries usa a mesma chave, porque ele também muda com a voz.
     use_voice = voz_valida(voice)
+    if e_kokoro(use_voice) and not await kokoro_disponivel():
+        use_voice = VOZ_PADRAO
     cache_key = hashlib.md5(f"{text}:{use_voice}:{rate}:{pitch}".encode()).hexdigest()[:12]
     filename = f"{chunk_id}_{cache_key}.mp3"
     boundaries_filename = f"{chunk_id}_{cache_key}.json"
@@ -376,12 +450,21 @@ async def list_voices(language: str = "pt-BR") -> list[dict]:
     voz não depende de uma chamada de rede que pode falhar nem corre o risco
     de oferecer uma voz que o resto do código recusa.
 
-    A Dora (Kokoro) só entra quando KOKORO_URL está configurada — e vem com um
-    aviso, porque ela demora 3x mais para gerar e a pessoa merece saber antes
-    de escolher, não depois de esperar.
+    `language="pt-BR"` (o padrão, e o que o app antigo pede) devolve só as de
+    português; `language="todas"` devolve todas, cada uma com `locale` e
+    `idioma`, para a tela agrupar.
+
+    A Dora (Kokoro) só entra quando o motor RESPONDE — e vem com um aviso,
+    porque ela demora 3x mais para gerar e a pessoa merece saber antes de
+    escolher, não depois de esperar.
     """
-    return [
-        dict(v, locale="pt-BR",
-             aviso=v.get("aviso") or ("gera mais devagar" if v.get("motor") == "kokoro" else ""))
-        for v in VOZES_PT_BR
-    ]
+    kokoro_ok = await kokoro_disponivel()
+    base = TODAS_AS_VOZES if language in ("todas", "all", "*") else VOZES_PT_BR
+    saida = []
+    for v in base:
+        if v.get("motor") == "kokoro" and not kokoro_ok:
+            continue
+        locale = v.get("locale", "pt-BR")
+        saida.append(dict(v, locale=locale, idioma=IDIOMAS.get(locale, locale),
+                          aviso=v.get("aviso") or ("gera mais devagar" if v.get("motor") == "kokoro" else "")))
+    return saida

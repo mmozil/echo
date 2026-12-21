@@ -13,10 +13,11 @@ import glob
 import uuid
 import shutil
 import asyncio
+import json
 import logging
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Query, Request, Response
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.gzip import GZipMiddleware
@@ -28,6 +29,13 @@ from src.database import count_documents_with_filename, get_chunk_owner
 from src.database import save_chunk, get_chunks, get_chunk, update_chunk_audio, update_progress, get_progress
 from src.database import create_user, create_or_update_user, authenticate_user, create_session, get_user_by_session, delete_session, reset_user_password, list_users
 from src.database import get_user_voice, set_user_voice
+from src.database import (set_document_status, finish_document, rename_document, list_documents_processing,
+                          next_chunk_index, delete_ia_resultados, get_document)
+from src.database import (create_marcador, list_marcadores, update_marcador, delete_marcador,
+                          get_ia_resultado, set_ia_resultado)
+from src import ia
+from src.importar import (ImportacaoRecusada, detectar_tipo, converter, texto_para_pdf, baixar,
+                          acrescentar_paginas, ocr_disponivel, paginas_sem_texto, _titulo_do_nome)
 from src.pdf_parser import extract_text_from_pdf, chunk_pages, get_pdf_info, extract_cover, render_page, get_toc, get_word_positions_on_page
 
 # Logging
@@ -51,7 +59,7 @@ app = FastAPI(title="Echo", version="1.0.0", docs_url="/api/docs")
 # vinha gzipada, e é de Range que o <audio> depende para retomar o buffer
 # quando a aba volta do segundo plano ou o celular destrava. Aqui a mídia
 # passa intacta e o JSON/HTML continua comprimido.
-_ROTA_DE_MIDIA = re.compile(r"^/api/(audio/|covers/|documents/[^/]+/(pdf$|pages/))")
+_ROTA_DE_MIDIA = re.compile(r"^/api/(audio/|covers/|documents/[^/]+/(pdf$|pages/|ia/podcast\.mp3$))")
 
 
 class GZipSemMidia:
@@ -78,6 +86,13 @@ async def startup():
     os.makedirs(COVERS_DIR, exist_ok=True)
     os.makedirs(PAGES_DIR, exist_ok=True)
     init_db()
+    os.makedirs(ENTRADA_DIR, exist_ok=True)
+    # Documento que ficou no meio do caminho porque o servidor reiniciou
+    # (deploy, queda) volta para a fila em vez de ficar «processando» para sempre.
+    for doc in list_documents_processing():
+        logger.info("RETOMAR %s (%s)", doc["id"], doc.get("status"))
+        _agendar(doc["id"])
+    _ia_limpar_interrompidos()
 
 
 # --- Helpers ---
@@ -511,84 +526,407 @@ def secrets_compare(a: str, b: str) -> bool:
     return hmac.compare_digest(a or "", b or "")
 
 
-# --- Upload PDF ---
+# =========================================================================
+# ENTRADA DE DOCUMENTOS  (ler antes de mexer)
+#
+# Tudo o que entra vira PDF (`src/importar.py`) e segue o caminho de sempre.
+# O trabalho acontece em SEGUNDO PLANO, por três motivos medidos/conhecidos:
+#   1. OCR de um livro fotografado leva minutos (≈3–6 s por página).
+#   2. A Cloudflare corta qualquer pedido em 100 s.
+#   3. Baixar um link depende de um site de fora, que pode demorar.
+# O documento nasce «processando», a tela acompanha pelo `progresso_*`, e
+# termina «pronto» (ou «erro», com a frase do motivo). Os arquivos enviados
+# ficam em `uploads/entrada/<id>/` até o fim — se o servidor reiniciar no
+# meio, o `startup` retoma de onde estava em vez de deixar o livro preso.
+#
+# 🚨 UM OCR POR VEZ no servidor inteiro (`_vaga_ocr`). O servidor é
+# compartilhado e opera perto do teto; o Tesseract usa um núcleo cheio. Um
+# PDF comum (com texto) NÃO entra nessa fila — senão esperaria o livro
+# fotografado de outra pessoa terminar.
+# =========================================================================
 
-def _nome_seguro_em_disco(nome_original: str) -> str:
+ENTRADA_DIR = os.environ.get("ENTRADA_DIR", os.path.join(UPLOAD_DIR, "entrada"))
+LIMITE_ARQUIVO = 100 * 1024 * 1024
+LIMITE_ENVIO = 300 * 1024 * 1024
+LIMITE_FOTOS = 500
+LIMITE_TEXTO = 3_000_000  # caracteres — ~3 livros inteiros
+
+_processando: set[str] = set()
+_vaga_ocr = asyncio.Semaphore(1)
+
+
+def _nome_seguro_em_disco(nome_original: str = "") -> str:
     """Nome de arquivo gerado pelo servidor, nunca o enviado pelo cliente.
 
     Dois motivos: (1) o nome vinha do multipart e ia direto para os.path.join —
     um "../../algo.pdf" escreveria fora de UPLOAD_DIR; (2) duas pessoas
     subindo "livro.pdf" gravavam por cima uma da outra, e apagar o documento
-    de uma apagava o PDF da outra.
+    de uma apagava o PDF da outra. Hoje o arquivo guardado é sempre o PDF
+    convertido, então a extensão é sempre .pdf.
     """
-    sufixo = Path(nome_original or "").suffix.lower()
-    if sufixo != ".pdf":
-        sufixo = ".pdf"
-    return f"{uuid.uuid4().hex}{sufixo}"
+    return f"{uuid.uuid4().hex}.pdf"
+
+
+def _pasta_entrada(doc_id: str) -> str:
+    return os.path.join(ENTRADA_DIR, doc_id)
+
+
+def _hoje_brasilia() -> str:
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) - timedelta(hours=3)).strftime("%d/%m/%Y")
+
+
+async def _ler_envio(arquivos: list[UploadFile]) -> list[tuple[str, bytes]]:
+    lidos, total = [], 0
+    if len(arquivos) > LIMITE_FOTOS:
+        raise HTTPException(400, f"Envie no máximo {LIMITE_FOTOS} arquivos de uma vez.")
+    for arq in arquivos:
+        dados = await arq.read()
+        if len(dados) > LIMITE_ARQUIVO:
+            raise HTTPException(400, f"«{Path(arq.filename or '').name}» passa de 100 MB, o limite por arquivo.")
+        total += len(dados)
+        if total > LIMITE_ENVIO:
+            raise HTTPException(400, "O envio passa de 300 MB. Divida em partes menores.")
+        lidos.append((Path(arq.filename or "arquivo").name, dados))
+    if not lidos:
+        raise HTTPException(400, "Nenhum arquivo enviado.")
+    return lidos
+
+
+def _validar_envio(arquivos: list[tuple[str, bytes]]) -> list[str]:
+    """Confere o formato AGORA, para o erro aparecer na hora e não depois."""
+    try:
+        tipos = [detectar_tipo(nome, dados) for nome, dados in arquivos]
+    except ImportacaoRecusada as e:
+        raise HTTPException(400, str(e)) from e
+    if len(tipos) > 1 and any(t != "imagem" for t in tipos):
+        raise HTTPException(400, "Para enviar vários arquivos de uma vez, todos precisam ser fotos. "
+                                 "Livros e documentos vão um por vez.")
+    if "imagem" in tipos and not ocr_disponivel():
+        raise HTTPException(503, "A leitura de fotos ainda não está ligada no servidor.")
+    return tipos
+
+
+def _gravar_entrada(doc_id: str, meta: dict, arquivos: list[tuple[str, bytes]] = ()) -> None:
+    pasta = _pasta_entrada(doc_id)
+    os.makedirs(pasta, exist_ok=True)
+    nomes = []
+    for i, (nome, dados) in enumerate(arquivos):
+        destino = f"{i:04d}.bin"
+        with open(os.path.join(pasta, destino), "wb") as f:
+            f.write(dados)
+        nomes.append({"arquivo": destino, "nome": nome})
+    meta = {**meta, "arquivos": nomes}
+    with open(os.path.join(pasta, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False)
+
+
+def _ler_entrada(doc_id: str) -> tuple[dict, list[tuple[str, bytes]]]:
+    pasta = _pasta_entrada(doc_id)
+    with open(os.path.join(pasta, "meta.json"), encoding="utf-8") as f:
+        meta = json.load(f)
+    arquivos = []
+    for item in meta.get("arquivos", []):
+        with open(os.path.join(pasta, item["arquivo"]), "rb") as f:
+            arquivos.append((item["nome"], f.read()))
+    return meta, arquivos
+
+
+def _resumo_documento(doc: dict) -> dict:
+    return {
+        "id": doc["id"], "title": doc["title"], "status": doc.get("status") or "pronto",
+        "status_detalhe": doc.get("status_detalhe") or "", "origem": doc.get("origem") or "pdf",
+        "progresso_atual": doc.get("progresso_atual") or 0, "progresso_total": doc.get("progresso_total") or 0,
+        "total_pages": doc.get("total_pages") or 0, "total_chunks": doc.get("total_chunks") or 0,
+        "file_size": doc.get("file_size") or 0,
+    }
+
+
+def _criar_e_agendar(user: dict, titulo: str, origem: str, meta: dict,
+                     arquivos: list[tuple[str, bytes]] = ()) -> dict:
+    doc_id = create_document(
+        user_id=user["id"], title=titulo[:200] or "Sem título", filename=_nome_seguro_em_disco(),
+        total_pages=0, total_chunks=0, file_size=sum(len(d) for _, d in arquivos),
+        status="processando", origem=origem, status_detalhe="Na fila",
+    )
+    _gravar_entrada(doc_id, {**meta, "modo": "novo", "voz": voz_do_usuario(user)}, arquivos)
+    _agendar(doc_id)
+    logger.info("ENTRADA %s — user=%s origem=%s arquivos=%d", doc_id, user["id"], origem, len(arquivos))
+    return _resumo_documento(get_document(doc_id))
 
 
 @app.post("/api/documents")
-async def upload_document(request: Request, file: UploadFile = File(...)):
+async def upload_document(
+    request: Request,
+    file: UploadFile | None = File(None),
+    files: list[UploadFile] | None = File(None),
+    titulo: str = Form(""),
+):
+    """Envia um documento: PDF, foto(s), EPUB, Word, texto ou HTML.
+
+    Várias fotos de uma vez viram UM documento, na ordem enviada.
+    """
     user = require_auth(request)
+    arquivos = await _ler_envio([f for f in ([file] if file else []) + (files or []) if f is not None])
+    tipos = _validar_envio(arquivos)
+    if tipos[0] == "imagem":
+        provisorio = titulo.strip() or f"Fotos de {_hoje_brasilia()}"
+        origem = "foto"
+    else:
+        provisorio = titulo.strip() or _titulo_do_nome(arquivos[0][0])
+        origem = {"pdf": "pdf", "epub": "epub", "docx": "docx", "html": "web", "texto": "texto"}.get(
+            tipos[0], "ebook")
+    return _criar_e_agendar(user, provisorio, origem,
+                            {"tipo": "arquivos", "titulo": titulo.strip()}, arquivos)
 
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(400, "Apenas arquivos PDF são aceitos")
 
-    if file.size and file.size > 100 * 1024 * 1024:
-        raise HTTPException(400, "Arquivo muito grande (máx. 100MB)")
+class LinkRequest(BaseModel):
+    url: str
+    titulo: str = ""
 
-    # Salvar PDF com nome gerado pelo servidor
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-    stored_name = _nome_seguro_em_disco(file.filename)
-    file_path = os.path.join(UPLOAD_DIR, stored_name)
-    with open(file_path, "wb") as f:
-        content = await file.read()
-        f.write(content)
 
-    # Extrair metadados e texto
+@app.post("/api/documents/link")
+async def import_link(body: LinkRequest, request: Request):
+    """Página da web, ou arquivo no Google Drive/Docs, OneDrive ou Dropbox."""
+    user = require_auth(request)
+    url = body.url.strip()
+    if not re.match(r"^https?://[^\s/]+\.[^\s]+", url, re.I):
+        raise HTTPException(400, "Cole um link completo, começando com https://")
+    provisorio = body.titulo.strip() or _titulo_do_nome(url)
+    return _criar_e_agendar(user, provisorio, "link", {"tipo": "link", "url": url, "titulo": body.titulo.strip()})
+
+
+class TextoRequest(BaseModel):
+    texto: str
+    titulo: str = ""
+
+
+@app.post("/api/documents/texto")
+async def import_text(body: TextoRequest, request: Request):
+    """Texto colado — vira documento com a mesma leitura de um livro."""
+    user = require_auth(request)
+    texto = body.texto.strip()
+    if len(texto) < 2:
+        raise HTTPException(400, "O texto está vazio.")
+    if len(texto) > LIMITE_TEXTO:
+        raise HTTPException(400, "Texto longo demais para colar. Envie como arquivo.")
+    provisorio = body.titulo.strip() or texto.split("\n", 1)[0].strip()[:80] or "Texto colado"
+    return _criar_e_agendar(user, provisorio, "texto", {"tipo": "texto", "titulo": body.titulo.strip()},
+                            [("texto.txt", texto.encode("utf-8"))])
+
+
+@app.post("/api/documents/{doc_id}/paginas")
+async def add_pages(doc_id: str, request: Request, files: list[UploadFile] = File(...)):
+    """Acrescenta páginas NO FIM de um documento (fotos do capítulo de hoje).
+
+    O livro continua aberto para leitura enquanto as páginas novas são lidas.
+    """
+    user, doc = require_doc(request, doc_id)
+    if doc.get("status") in ("processando", "acrescentando"):
+        raise HTTPException(409, "Este documento ainda está sendo preparado. Espere terminar.")
+    if doc.get("status") == "erro":
+        raise HTTPException(409, "Este documento deu erro ao ser preparado. Tente de novo ou remova.")
+    arquivos = await _ler_envio(files)
+    tipos = _validar_envio(arquivos)
+    if any(t not in ("imagem", "pdf") for t in tipos):
+        raise HTTPException(400, "Para acrescentar páginas, envie fotos ou um PDF.")
+    set_document_status(doc_id, "acrescentando", "Na fila", 0, 0)
+    _gravar_entrada(doc_id, {"tipo": "arquivos", "modo": "acrescentar", "voz": voz_do_usuario(user)}, arquivos)
+    _agendar(doc_id)
+    return _resumo_documento(get_document(doc_id))
+
+
+class TituloRequest(BaseModel):
+    title: str
+
+
+@app.put("/api/documents/{doc_id}")
+async def rename(doc_id: str, body: TituloRequest, request: Request):
+    _, doc = require_doc(request, doc_id)
+    titulo = body.title.strip()
+    if not titulo:
+        raise HTTPException(400, "O nome não pode ficar vazio.")
+    rename_document(doc_id, titulo[:200])
+    return _resumo_documento(get_document(doc_id))
+
+
+@app.post("/api/documents/{doc_id}/tentar-de-novo")
+async def retry(doc_id: str, request: Request):
+    _, doc = require_doc(request, doc_id)
+    if doc.get("status") != "erro":
+        raise HTTPException(409, "Este documento não está com erro.")
+    if not os.path.exists(os.path.join(_pasta_entrada(doc_id), "meta.json")):
+        raise HTTPException(410, "O arquivo original não está mais guardado. Remova e envie de novo.")
+    set_document_status(doc_id, "processando", "Na fila", 0, 0)
+    _agendar(doc_id)
+    return _resumo_documento(get_document(doc_id))
+
+
+def _agendar(doc_id: str) -> None:
+    if doc_id not in _processando:
+        asyncio.create_task(_processar(doc_id))
+
+
+def _precisa_ocr(arquivos: list[tuple[str, bytes]]) -> bool:
+    import pymupdf
+    for nome, dados in arquivos:
+        tipo = detectar_tipo(nome, dados)
+        if tipo == "imagem":
+            return True
+        if tipo == "pdf":
+            try:
+                if paginas_sem_texto(pymupdf.open("pdf", dados)):
+                    return True
+            except Exception:
+                return False
+    return False
+
+
+def _gravar_atomico(caminho: str, dados: bytes) -> None:
+    temporario = caminho + ".tmp"
+    with open(temporario, "wb") as f:
+        f.write(dados)
+    os.replace(temporario, caminho)
+
+
+def _titulo_da_primeira_linha(pages: list[dict]) -> str:
+    """Para fotos sem título: a primeira linha legível da primeira página."""
+    for page in pages[:2]:
+        for linha in page["text"].split("\n"):
+            linha = linha.strip(" .-–—:")
+            letras = sum(c.isalpha() for c in linha)
+            if 4 <= len(linha) <= 70 and letras / max(1, len(linha)) > 0.7:
+                return linha[:1].upper() + linha[1:].lower() if linha.isupper() else linha
+    return ""
+
+
+async def _processar(doc_id: str) -> None:
+    if doc_id in _processando:
+        return
+    _processando.add(doc_id)
+    doc = get_document(doc_id)
+    modo = "novo"
     try:
-        info = await run_in_threadpool(get_pdf_info, file_path)
-        pages = await run_in_threadpool(extract_text_from_pdf, file_path)
-        chunks = await run_in_threadpool(chunk_pages, pages)
-    except Exception as e:
-        os.remove(file_path)
-        raise HTTPException(400, f"Erro ao processar PDF: {str(e)}")
+        if not doc:
+            shutil.rmtree(_pasta_entrada(doc_id), ignore_errors=True)
+            return
+        try:
+            meta, arquivos = _ler_entrada(doc_id)
+        except FileNotFoundError:
+            set_document_status(doc_id, "erro", "O arquivo enviado se perdeu. Remova e envie de novo.", 0, 0)
+            return
+        modo = meta.get("modo", "novo")
+        estado = "acrescentando" if modo == "acrescentar" else "processando"
 
-    if not chunks:
-        os.remove(file_path)
-        raise HTTPException(400, "PDF não contém texto extraível")
+        def avisar(texto: str, atual: int = 0, total: int = 0):
+            set_document_status(doc_id, estado, texto, atual, total)
 
-    # Título continua vindo do nome enviado (só como texto, nunca como caminho)
-    nome_exibicao = Path(file.filename).name
-    title = info["title"] if info["title"] else Path(nome_exibicao).stem.replace("_", " ").replace("-", " ").title()
-    doc_id = create_document(
-        user_id=user["id"],
-        title=title,
-        filename=stored_name,
-        total_pages=info["total_pages"],
-        total_chunks=len(chunks),
-        file_size=len(content),
-    )
+        def ao_progredir(feito: int, total: int):
+            avisar(f"Lendo as páginas: {feito} de {total}", feito, total)
 
-    for c in chunks:
-        save_chunk(doc_id, c["chunk_index"], c["page_number"], c["text"])
+        # 1. Obter os bytes
+        if meta.get("tipo") == "link":
+            avisar("Baixando o link")
+            nome, dados, _ = await run_in_threadpool(baixar, meta["url"])
+            arquivos = [(nome, dados)]
 
-    # Extrair capa (primeira página como PNG)
-    cover_path = os.path.join(COVERS_DIR, f"{doc_id}.png")
-    has_cover = await run_in_threadpool(extract_cover, file_path, cover_path)
-    logger.info("UPLOAD %s — user=%s cover=%s path=%s", doc_id, user["id"], has_cover, cover_path)
+        # 2. Converter para PDF — o OCR entra na fila de um por vez
+        if await run_in_threadpool(_precisa_ocr, arquivos):
+            if _vaga_ocr.locked():
+                avisar("Na fila: outro documento está sendo lido")
+            async with _vaga_ocr:
+                avisar("Lendo as páginas", 0, 0)
+                convertido = await run_in_threadpool(converter, arquivos, ao_progredir)
+        else:
+            avisar("Preparando o documento")
+            if meta.get("tipo") == "texto":
+                texto = arquivos[0][1].decode("utf-8")
+                convertido = await run_in_threadpool(texto_para_pdf, texto, meta.get("titulo", ""),
+                                                     bool(meta.get("titulo")))
+            else:
+                convertido = await run_in_threadpool(converter, arquivos, None)
 
-    # Pré-gerar áudio de TODOS os chunks em background, na voz do dono
-    asyncio.create_task(_pregenerate_all_audio(doc_id, voz_do_usuario(user)))
+        if not get_document(doc_id):  # removido enquanto processava
+            return
+        caminho = os.path.join(UPLOAD_DIR, doc["filename"])
 
-    return {
-        "id": doc_id,
-        "title": title,
-        "total_pages": info["total_pages"],
-        "total_chunks": len(chunks),
-        "file_size": len(content),
-        "has_cover": has_cover,
-    }
+        # 3. Gravar (novo) ou acrescentar no fim (acrescentar)
+        if modo == "acrescentar":
+            with open(caminho, "rb") as f:
+                atual = f.read()
+            pdf, antes = await run_in_threadpool(acrescentar_paginas, atual, convertido)
+        else:
+            pdf, antes = convertido.pdf, 0
+        _gravar_atomico(caminho, pdf)
+
+        # 4. Texto → trechos
+        avisar("Separando o texto em trechos")
+        pages = await run_in_threadpool(extract_text_from_pdf, caminho)
+        info = await run_in_threadpool(get_pdf_info, caminho)
+        novas = [p for p in pages if p["page"] > antes]
+        try:
+            sumario = await run_in_threadpool(get_toc, caminho)
+        except Exception:
+            sumario = []
+        chunks = await run_in_threadpool(chunk_pages, novas, 1200, sumario)
+
+        if modo == "acrescentar":
+            if not chunks:
+                # Volta o livro ao que era: as páginas novas não tinham texto.
+                _gravar_atomico(caminho, atual)
+                finish_document(doc_id, total_pages=doc["total_pages"], total_chunks=doc["total_chunks"],
+                                file_size=len(atual),
+                                detalhe="Não encontrei texto nas páginas novas. Fotografe com mais luz e a página "
+                                        "inteira no quadro.")
+                return
+            inicio = next_chunk_index(doc_id)
+            for c in chunks:
+                save_chunk(doc_id, inicio + c["chunk_index"], c["page_number"], c["text"])
+            delete_ia_resultados(doc_id)  # o livro mudou: resumo e quiz antigos não valem para o todo
+            finish_document(doc_id, total_pages=info["total_pages"], total_chunks=inicio + len(chunks),
+                            file_size=len(pdf))
+        else:
+            if not chunks:
+                os.remove(caminho)
+                raise ImportacaoRecusada(
+                    "Não encontrei texto para ler." + (
+                        " Fotografe com mais luz, a página inteira no quadro e o celular paralelo à folha."
+                        if convertido.origem in ("foto", "pdf_escaneado") else ""))
+            for c in chunks:
+                save_chunk(doc_id, c["chunk_index"], c["page_number"], c["text"])
+            cover_path = os.path.join(COVERS_DIR, f"{doc_id}.png")
+            await run_in_threadpool(extract_cover, caminho, cover_path)
+            titulo = meta.get("titulo") or convertido.titulo or info["title"]
+            if not titulo and convertido.origem == "foto":
+                titulo = _titulo_da_primeira_linha(pages)
+            finish_document(doc_id, title=titulo or None, total_pages=info["total_pages"],
+                            total_chunks=len(chunks), file_size=len(pdf), autor=convertido.autor,
+                            origem=convertido.origem,
+                            detalhe=" ".join(convertido.avisos))
+
+        shutil.rmtree(_pasta_entrada(doc_id), ignore_errors=True)
+        logger.info("PROCESSADO %s — modo=%s origem=%s trechos=%d ocr=%d", doc_id, modo, convertido.origem,
+                    len(chunks), convertido.paginas_ocr)
+        asyncio.create_task(_pregenerate_all_audio(doc_id, meta.get("voz", "")))
+    except ImportacaoRecusada as e:
+        _falhou(doc_id, modo, doc, str(e))
+    except Exception:
+        logger.exception("PROCESSAR %s falhou", doc_id)
+        _falhou(doc_id, modo, doc, "Algo deu errado ao preparar este documento. Tente de novo.")
+    finally:
+        _processando.discard(doc_id)
+
+
+def _falhou(doc_id: str, modo: str, doc: dict | None, frase: str) -> None:
+    if not doc or not get_document(doc_id):
+        return
+    if modo == "acrescentar":
+        # O livro continua inteiro e legível; só as páginas novas não entraram.
+        finish_document(doc_id, total_pages=doc["total_pages"], total_chunks=doc["total_chunks"],
+                        file_size=doc["file_size"], detalhe=f"As páginas novas não entraram: {frase}")
+        shutil.rmtree(_pasta_entrada(doc_id), ignore_errors=True)
+    else:
+        set_document_status(doc_id, "erro", frase, 0, 0)
 
 
 # Uma pré-geração por documento. Sem isto, cada abertura enfileirava outra
@@ -624,9 +962,17 @@ async def _pregenerate_all_audio(doc_id: str, voice: str = ""):
 # --- Listar documentos ---
 
 @app.get("/api/documents")
-async def get_documents(request: Request):
+async def get_documents(request: Request, estado: str = Query(default="prontos")):
+    """Biblioteca. Por padrão, só os documentos PRONTOS para ler.
+
+    🚨 O app do iPhone já publicado não conhece «processando» nem «erro»:
+    abriria um livro de zero páginas. Quem sabe mostrar o andamento (a web,
+    e o app novo) pede `?estado=todos`.
+    """
     user = require_auth(request)
     docs = list_documents(user["id"])
+    if estado != "todos":
+        docs = [d for d in docs if (d.get("status") or "pronto") == "pronto"]
     return {"documents": docs}
 
 
@@ -642,8 +988,9 @@ async def get_document_detail(doc_id: str, request: Request):
     # Contar chunks com áudio pronto
     ready = sum(1 for c in chunks if c["audio_path"])
 
-    # Se nenhum chunk tem áudio, disparar pré-geração
-    if ready == 0:
+    # Se nenhum chunk tem áudio, disparar pré-geração (só de documento pronto:
+    # o que ainda está «processando» não tem trecho nenhum para gerar)
+    if ready == 0 and chunks:
         asyncio.create_task(_pregenerate_all_audio(doc_id, voz_do_usuario(user)))
 
     return {
@@ -703,6 +1050,13 @@ async def remove_document(doc_id: str, request: Request):
     page_dir = os.path.join(PAGES_DIR, doc_id)
     if os.path.exists(page_dir):
         shutil.rmtree(page_dir, ignore_errors=True)
+
+    # Arquivos enviados que ainda esperavam processamento (ou deram erro)
+    shutil.rmtree(_pasta_entrada(doc_id), ignore_errors=True)
+
+    # Podcasts gerados pela IA
+    for podcast in Path(AUDIO_DIR).glob(f"podcast_{doc_id}_*.mp3"):
+        podcast.unlink(missing_ok=True)
 
     delete_document(doc_id)
     logger.info("DELETE %s por user=%s", doc_id, user["id"])
@@ -888,3 +1242,220 @@ async def set_voice(body: VozRequest, request: Request):
         raise HTTPException(400, "Voz não disponível")
     set_user_voice(user["id"], body.voice)
     return {"ok": True, "voice": body.voice}
+
+
+# =========================================================================
+# MARCADORES E NOTAS
+#
+# Um marcador guarda o TRECHO (índice do trecho de leitura, que é o que o
+# player conhece) e a PÁGINA (o que a pessoa reconhece). A nota é opcional.
+# Marcador de outro dono devolve 404, como o documento.
+# =========================================================================
+
+class MarcadorRequest(BaseModel):
+    chunk_index: int
+    nota: str = ""
+
+
+class NotaRequest(BaseModel):
+    nota: str
+
+
+@app.get("/api/documents/{doc_id}/marcadores")
+async def get_marcadores(doc_id: str, request: Request):
+    user, _ = require_doc(request, doc_id)
+    return {"marcadores": list_marcadores(user["id"], doc_id)}
+
+
+@app.post("/api/documents/{doc_id}/marcadores")
+async def add_marcador(doc_id: str, body: MarcadorRequest, request: Request):
+    user, _ = require_doc(request, doc_id)
+    chunk = get_chunk(doc_id, body.chunk_index)
+    if not chunk:
+        raise HTTPException(404, "Trecho não encontrado")
+    trecho = " ".join(chunk["text_content"].split())[:280]
+    return create_marcador(user["id"], doc_id, body.chunk_index, chunk["page_number"], trecho, body.nota[:5000])
+
+
+@app.get("/api/marcadores")
+async def get_todos_marcadores(request: Request):
+    user = require_auth(request)
+    return {"marcadores": list_marcadores(user["id"])}
+
+
+@app.put("/api/marcadores/{marcador_id}")
+async def edit_marcador(marcador_id: str, body: NotaRequest, request: Request):
+    user = require_auth(request)
+    m = update_marcador(marcador_id, user["id"], body.nota[:5000])
+    if not m:
+        raise HTTPException(404, "Marcador não encontrado")
+    return m
+
+
+@app.delete("/api/marcadores/{marcador_id}")
+async def remove_marcador(marcador_id: str, request: Request):
+    user = require_auth(request)
+    if not delete_marcador(marcador_id, user["id"]):
+        raise HTTPException(404, "Marcador não encontrado")
+    return {"ok": True}
+
+
+# =========================================================================
+# IA — resumo, perguntar ao livro, quiz e podcast  (ver src/ia.py)
+#
+# Resumo, quiz e podcast demoram (o podcast ainda vira voz depois): rodam em
+# segundo plano e ficam GUARDADOS em `ia_resultados` por (documento, tipo,
+# trecho). A tela pede, recebe «gerando», e consulta até «pronto». Pedir de
+# novo devolve o guardado — só `refazer` gasta outra chamada.
+# Perguntar é na hora e não se guarda (cada pergunta é uma).
+# =========================================================================
+
+_TIPOS_IA = {"resumo", "quiz", "podcast"}
+_ia_em_curso: set[tuple[str, str, str]] = set()
+
+
+def _ia_limpar_interrompidos() -> None:
+    """Resultado que ficou «gerando» quando o servidor reiniciou vira erro."""
+    from src.database import get_db
+    conn = get_db()
+    conn.execute(
+        "UPDATE ia_resultados SET conteudo = ? WHERE conteudo LIKE '{\"status\": \"gerando\"%'",
+        (json.dumps({"status": "erro", "erro": "Interrompido. Peça de novo."}),),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _rotulo(doc: dict, faixa: tuple[int, int] | None) -> str:
+    if not faixa:
+        return f"o livro «{doc['title']}» inteiro"
+    return f"as páginas {faixa[0]} a {faixa[1]} do livro «{doc['title']}»"
+
+
+def _texto_para_ia(doc: dict, escopo: str) -> tuple[str, tuple[int, int] | None]:
+    try:
+        faixa = ia.ler_escopo(escopo)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    try:
+        return ia.montar_texto(get_chunks(doc["id"]), faixa), faixa
+    except ia.IaIndisponivel as e:
+        raise HTTPException(400, str(e)) from e
+
+
+def _exigir_ia(doc: dict | None = None) -> None:
+    if not ia.ia_ligada():
+        raise HTTPException(503, "A IA ainda não está ligada neste servidor.")
+    if doc is not None and (doc.get("status") or "pronto") not in ("pronto",):
+        raise HTTPException(409, "Espere o documento terminar de ser preparado.")
+
+
+@app.get("/api/ia/status")
+async def ia_status(request: Request):
+    require_auth(request)
+    return {"ligada": ia.ia_ligada(), "modelo": ia.MODELO if ia.ia_ligada() else ""}
+
+
+class IaRequest(BaseModel):
+    escopo: str = "livro"
+    refazer: bool = False
+
+
+class PerguntaRequest(BaseModel):
+    pergunta: str
+    escopo: str = "livro"
+    historico: list[dict] = []
+
+
+@app.post("/api/documents/{doc_id}/ia/perguntar")
+async def ia_perguntar(doc_id: str, body: PerguntaRequest, request: Request):
+    _, doc = require_doc(request, doc_id)
+    _exigir_ia(doc)
+    pergunta = body.pergunta.strip()
+    if not pergunta:
+        raise HTTPException(400, "Escreva a pergunta.")
+    if len(pergunta) > 2000:
+        raise HTTPException(400, "Pergunta longa demais.")
+    texto, _ = _texto_para_ia(doc, body.escopo)
+    try:
+        return await ia.perguntar(doc["title"], texto, pergunta, body.historico)
+    except ia.IaIndisponivel as e:
+        raise HTTPException(503, str(e)) from e
+
+
+@app.get("/api/documents/{doc_id}/ia/podcast.mp3")
+async def ia_podcast_audio(doc_id: str, request: Request, escopo: str = Query(default="livro")):
+    require_doc(request, doc_id)
+    guardado = get_ia_resultado(doc_id, "podcast", escopo)
+    dados = json.loads(guardado) if guardado else {}
+    arquivo = dados.get("arquivo", "")
+    caminho = os.path.join(AUDIO_DIR, arquivo)
+    if dados.get("status") != "pronto" or not re.fullmatch(r"podcast_[0-9a-f]{8}_[0-9a-f]{8}\.mp3", arquivo) \
+            or not os.path.exists(caminho):
+        raise HTTPException(404, "Podcast não encontrado")
+    return FileResponse(caminho, media_type="audio/mpeg", headers=_AUDIO_PRIVADO)
+
+
+# 🚨 As rotas com nome fixo (perguntar, podcast.mp3) vêm ANTES desta: senão
+# «/ia/{tipo}» casaria com elas e devolveria «Tipo desconhecido».
+@app.get("/api/documents/{doc_id}/ia/{tipo}")
+async def ia_resultado(doc_id: str, tipo: str, request: Request, escopo: str = Query(default="livro")):
+    require_doc(request, doc_id)
+    if tipo not in _TIPOS_IA:
+        raise HTTPException(404, "Tipo desconhecido")
+    guardado = get_ia_resultado(doc_id, tipo, escopo)
+    if not guardado:
+        return {"status": "vazio"}
+    return json.loads(guardado)
+
+
+@app.post("/api/documents/{doc_id}/ia/{tipo}")
+async def ia_pedir(doc_id: str, tipo: str, body: IaRequest, request: Request):
+    _, doc = require_doc(request, doc_id)
+    if tipo not in _TIPOS_IA:
+        raise HTTPException(404, "Tipo desconhecido")
+    _exigir_ia(doc)
+    escopo = body.escopo.strip() or "livro"
+    texto, faixa = _texto_para_ia(doc, escopo)
+    chave = (doc_id, tipo, escopo)
+    guardado = get_ia_resultado(doc_id, tipo, escopo)
+    if chave in _ia_em_curso:
+        return {"status": "gerando"}
+    if guardado and not body.refazer:
+        atual = json.loads(guardado)
+        if atual.get("status") == "pronto":
+            return atual
+    set_ia_resultado(doc_id, tipo, escopo, json.dumps({"status": "gerando"}))
+    _ia_em_curso.add(chave)
+    asyncio.create_task(_ia_gerar(doc, tipo, escopo, texto, faixa))
+    return {"status": "gerando"}
+
+
+async def _ia_gerar(doc: dict, tipo: str, escopo: str, texto: str, faixa) -> None:
+    chave = (doc["id"], tipo, escopo)
+    try:
+        rotulo = _rotulo(doc, faixa)
+        if tipo == "resumo":
+            resultado = {"texto": await ia.resumo(doc["title"], texto, rotulo)}
+        elif tipo == "quiz":
+            resultado = await ia.quiz(doc["title"], texto, rotulo)
+        else:
+            roteiro = await ia.roteiro_podcast(doc["title"], texto, rotulo)
+            import hashlib
+            marca = hashlib.md5(escopo.encode()).hexdigest()[:8]
+            arquivo = f"podcast_{doc['id']}_{marca}.mp3"
+            os.makedirs(AUDIO_DIR, exist_ok=True)
+            duracao = await ia.gravar_podcast(roteiro["falas"], os.path.join(AUDIO_DIR, arquivo))
+            resultado = {**roteiro, "arquivo": arquivo, "duracao_ms": duracao}
+        if get_document(doc["id"]):  # o documento pode ter sido removido no meio
+            set_ia_resultado(doc["id"], tipo, escopo, json.dumps({"status": "pronto", **resultado},
+                                                                  ensure_ascii=False))
+        logger.info("IA %s %s escopo=%s pronta", tipo, doc["id"], escopo)
+    except ia.IaIndisponivel as e:
+        set_ia_resultado(doc["id"], tipo, escopo, json.dumps({"status": "erro", "erro": str(e)}, ensure_ascii=False))
+    except Exception:
+        logger.exception("IA %s %s falhou", tipo, doc["id"])
+        set_ia_resultado(doc["id"], tipo, escopo, json.dumps(
+            {"status": "erro", "erro": "Algo deu errado. Tente de novo."}, ensure_ascii=False))
+    finally:
+        _ia_em_curso.discard(chave)

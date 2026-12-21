@@ -217,7 +217,8 @@ def test_upload_com_nome_malicioso_fica_na_pasta(client, cria_usuario, tmp_raiz)
             files={"file": ("../../../../tmp/invasao.pdf", f, "application/pdf")},
         )
     assert r.status_code == 200
-    doc_id = r.json()["id"]
+    from conftest import espera_pronto
+    doc_id = espera_pronto(client, headers, r.json()["id"])
 
     import os
     from src.database import get_db
