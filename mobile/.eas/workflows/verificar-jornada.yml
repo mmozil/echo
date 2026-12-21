@@ -1,0 +1,44 @@
+# Verificar a jornada num iPhone simulado — SEM publicar nada.
+#
+# Existe para responder «está tudo certo?» antes de o dono instalar um build
+# do TestFlight: o mesmo código vira um app de SIMULADOR (perfil e2e, sem
+# credencial, não sobe número de build, não vai à Apple) e o Maestro percorre
+# a jornada inteira tirando foto de cada tela.
+#
+#   build de simulador  ->  percorrer as 7 etapas (com vídeo)
+#
+# Disparar:  eas workflow:run .eas/workflows/verificar-jornada.yml
+#
+# ⚠️ Segredos (ambiente production da EAS): MAESTRO_EMAIL · MAESTRO_SENHA —
+#    conta de teste, NUNCA a do dono. O Maestro lê sozinho variáveis que
+#    começam com MAESTRO_.
+
+name: Verificar a jornada do Discoo
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build_simulador:
+    name: Build para o simulador
+    type: build
+    params:
+      platform: ios
+      profile: e2e
+
+  percorrer:
+    name: Percorrer a jornada
+    needs: [build_simulador]
+    type: maestro
+    environment: production
+    params:
+      build_id: ${{ needs.build_simulador.outputs.build_id }}
+      record_screen: true
+      flow_path:
+        - .maestro/01-entrar.yaml
+        - .maestro/02-inicio-e-abas.yaml
+        - .maestro/03-conta-e-temas.yaml
+        - .maestro/04-leitor.yaml
+        - .maestro/05-player.yaml
+        - .maestro/06-ia.yaml
+        - .maestro/07-adicionar-e-sair.yaml

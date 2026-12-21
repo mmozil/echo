@@ -4,12 +4,13 @@
 // 21/12/2026 — o fundo ganha os dois circulos da linguagem do Vidro (na cor do
 // tema, bem apagados, atras de tudo); o titulo usa a serifa no Papel; o cursor
 // dos campos sai na cor do tema.
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import {
   View, Text, TextInput, KeyboardAvoidingView, Platform, Alert, ScrollView, StyleSheet,
 } from 'react-native';
 import { router } from 'expo-router';
-import { login, fraseDoErro } from '@/lib/api';
+import { useQueryClient } from '@tanstack/react-query';
+import { login, fraseDoErro, liberarDesvio } from '@/lib/api';
 import { EchoLogo } from '@/components/EchoLogo';
 import { Botao, Celula, Secao } from '@/components/ios';
 import { tipo, espaco, useTema, useVisual, estiloTitulo, type Paleta } from '@/lib/theme';
@@ -22,6 +23,13 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const senhaRef = useRef<TextInput>(null);
+  const qc = useQueryClient();
+
+  // 🚨 Se o login sai de cena SEM ninguém entrar (o gesto de voltar, quando a
+  //    sessão venceu dentro da Conta e as abas ficaram por baixo), a trava do
+  //    desvio tem de soltar — senão o próximo 401 não traz mais o login de
+  //    volta e a pessoa fica numa biblioteca vazia, sem como entrar.
+  useEffect(() => () => liberarDesvio(), []);
 
   // 🚨 21/12/2026: o dono não conseguia entrar e a tela só dizia «Erro». Sem
   //    saber se era a senha, a rede ou o servidor, não há o que fazer. Cada
@@ -34,6 +42,14 @@ export default function Login() {
     setLoading(true);
     try {
       await login(email.trim().toLowerCase(), password);
+      // 🚨 Pode ser OUTRA pessoa entrando depois que a sessão venceu com o app
+      //    aberto: as telas de baixo continuavam montadas, com a lista, o nome e
+      //    o e-mail da conta anterior no cache (30 s e 5 min). Zera tudo e
+      //    busca de novo, já com o token novo.
+      qc.resetQueries();
+      // O que ficou por baixo do login (as abas da sessão vencida) sai junto:
+      // sem isto a pilha ficava com duas cópias das abas.
+      if (router.canDismiss()) router.dismissAll();
       router.replace('/');
     } catch (e: any) {
       const st = e?.response?.status;

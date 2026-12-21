@@ -15,7 +15,7 @@ import { router } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import {
   coverUrl, listDocuments, estaLegivel, enviarArquivo, tentarDeNovo, getMe,
-  apagarDocumento, renomearDocumento, fraseDoErro, temCapaDeLivro, autorDe, type DocSummary,
+  apagarDocumento, renomearDocumento, fraseDoErro, temCapaDeLivro, autorDe, irParaLogin, type DocSummary,
 } from '@/lib/api';
 import { livrosBaixados, apagarBaixado, baixandoAgora, cancelarDownload, type Manifesto } from '@/lib/offline';
 import { tipo, espaco, raio, perigo, useTema, useAcento, useSistema, useVisual, estiloTitulo, type Paleta } from '@/lib/theme';
@@ -61,7 +61,7 @@ export function useBiblioteca() {
 
   useEffect(() => {
     // Sessão vencida: esquece o cache da conta antes do login (outra pessoa pode entrar).
-    if ((error as any)?.response?.status === 401) { qc.clear(); router.replace('/login'); }
+    if ((error as any)?.response?.status === 401) { qc.clear(); irParaLogin(); }
   }, [error]);
 
   // 401 leva ao login; qualquer outro erro PRECISA aparecer. Antes ficava só

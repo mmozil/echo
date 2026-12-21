@@ -1,0 +1,35 @@
+# 4 · Leitor: abrir pelo cartão, Texto | Páginas, Capítulos, Mais opções, voltar.
+appId: com.hovio.echo
+---
+- launchApp
+- extendedWaitUntil:
+    visible: '(Continuar|Começar a ouvir) .*'
+    timeout: 30000
+- tapOn: '(Continuar|Começar a ouvir) .*'
+- extendedWaitUntil:
+    visible: 'Mais opções'
+    timeout: 30000
+- takeScreenshot: 16-leitor
+- tapOn: 'Texto'
+- takeScreenshot: 17-leitor-texto
+- tapOn: 'Páginas'
+- takeScreenshot: 18-leitor-paginas
+# Capítulos: só se o livro tiver sumário (sem ele o botão fica desligado).
+- tapOn:
+    text: 'Capítulos'
+    optional: true
+- takeScreenshot: 19-capitulos
+- tapOn:
+    text: 'Fechar'
+    optional: true
+- tapOn: 'Mais opções'
+- extendedWaitUntil:
+    visible: 'Marcadores e notas'
+    timeout: 8000
+- assertVisible: 'Resumo, perguntas e quiz'
+- takeScreenshot: 20-mais-opcoes
+- tapOn: 'Fechar'
+- tapOn: 'Voltar para a biblioteca'
+- extendedWaitUntil:
+    visible: '(Continuar|Começar a ouvir) .*'
+    timeout: 10000

@@ -1,0 +1,22 @@
+# 6 · IA do livro: abre pelo «…» do leitor e volta.
+appId: com.hovio.echo
+---
+- launchApp
+- extendedWaitUntil:
+    visible: '(Continuar|Começar a ouvir) .*'
+    timeout: 30000
+- tapOn: '(Continuar|Começar a ouvir) .*'
+- extendedWaitUntil:
+    visible: 'Mais opções'
+    timeout: 30000
+- tapOn: 'Mais opções'
+- tapOn: 'Resumo, perguntas e quiz'
+- extendedWaitUntil:
+    visible: 'Voltar para o livro'
+    timeout: 10000
+- takeScreenshot: 25-ia
+- tapOn: 'Voltar para o livro'
+- extendedWaitUntil:
+    visible: 'Mais opções'
+    timeout: 10000
+- tapOn: 'Voltar para a biblioteca'

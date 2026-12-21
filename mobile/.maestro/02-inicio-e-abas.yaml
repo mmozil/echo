@@ -1,0 +1,36 @@
+# 2 · Início, Biblioteca e Buscar pela barra de abas nativa.
+appId: com.hovio.echo
+---
+- launchApp
+- extendedWaitUntil:
+    visible: 'Início'
+    timeout: 30000
+# O cartão grande: «Continuar…» (com progresso) ou «Começar a ouvir…».
+- assertVisible: '(Continuar|Começar a ouvir) .*'
+- assertVisible: 'Adicionar'
+- takeScreenshot: 03-inicio-cartao
+# Aba Biblioteca (tocada pela barra do sistema).
+- tapOn:
+    text: 'Biblioteca'
+    index: 0
+- extendedWaitUntil:
+    visible: 'Opções de .*'
+    timeout: 15000
+- takeScreenshot: 04-biblioteca
+# Aba Buscar — o círculo da lupa. O título do item vem do sistema: «Buscar»
+# com o app em pt-BR; «Search» denunciaria que a localização não pegou.
+- tapOn: 'Buscar|Search'
+- extendedWaitUntil:
+    visible: 'O que procurar nos livros'
+    timeout: 15000
+- takeScreenshot: 05-buscar
+- tapOn: 'O que procurar nos livros'
+- inputText: 'de'
+- hideKeyboard
+- takeScreenshot: 06-buscar-resultado
+- tapOn:
+    text: 'Início'
+    index: 0
+- extendedWaitUntil:
+    visible: '(Continuar|Começar a ouvir) .*'
+    timeout: 10000

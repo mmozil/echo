@@ -1,0 +1,48 @@
+# 5 · Player: tocar, Tocando agora, velocidade, timer, pausar, sair e voltar.
+appId: com.hovio.echo
+---
+- launchApp
+- extendedWaitUntil:
+    visible: '(Continuar|Começar a ouvir) .*'
+    timeout: 30000
+- tapOn: '(Continuar|Começar a ouvir) .*'
+- extendedWaitUntil:
+    visible: 'Mais opções'
+    timeout: 30000
+- tapOn:
+    text: 'Tocar'
+    index: 0
+# Tocando: o botão vira «Pausar» (áudio carregou e o player andou).
+- extendedWaitUntil:
+    visible: 'Pausar'
+    timeout: 40000
+- takeScreenshot: 21-mini-player
+- tapOn: '.*Abrir Tocando agora.*'
+- extendedWaitUntil:
+    visible: 'Fechar Tocando agora'
+    timeout: 10000
+- takeScreenshot: 22-tocando-agora
+- tapOn: 'Velocidade: .*'
+- tapOn: '1,5×'
+- extendedWaitUntil:
+    visible: 'Velocidade: 1,5×.*'
+    timeout: 8000
+- tapOn: 'Timer para dormir: .*'
+- tapOn: '15 min'
+- extendedWaitUntil:
+    visible: 'Timer para dormir: .*'
+    timeout: 8000
+- assertNotVisible: 'Timer para dormir: desligado.*'
+- takeScreenshot: 23-tocando-ajustes
+- tapOn: 'Fechar Tocando agora'
+- tapOn:
+    text: 'Pausar'
+    index: 0
+- extendedWaitUntil:
+    visible: 'Tocar'
+    timeout: 8000
+- tapOn: 'Voltar para a biblioteca'
+- extendedWaitUntil:
+    visible: '(Continuar|Começar a ouvir) .*'
+    timeout: 10000
+- takeScreenshot: 24-inicio-depois

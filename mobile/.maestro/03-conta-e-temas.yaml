@@ -1,0 +1,72 @@
+# 3 · Conta pelo avatar: os três temas, o Automático, a voz e o Concluído.
+appId: com.hovio.echo
+---
+- launchApp
+- extendedWaitUntil:
+    visible: 'Conta e ajustes'
+    timeout: 30000
+- tapOn: 'Conta e ajustes'
+- extendedWaitUntil:
+    visible: 'Aparência|APARÊNCIA'
+    timeout: 10000
+- assertVisible: 'Tema Vidro.*'
+- assertVisible: 'Tema Papel.*'
+- assertVisible: 'Tema Noite.*'
+- takeScreenshot: 07-conta-vidro
+# Papel
+- tapOn: 'Tema Papel.*'
+- assertVisible: 'Tema Papel, em uso.*'
+- takeScreenshot: 08-conta-papel
+- tapOn: 'Concluído'
+- extendedWaitUntil:
+    visible: '(Continuar|Começar a ouvir) .*'
+    timeout: 10000
+- takeScreenshot: 09-inicio-papel
+# Noite
+- tapOn: 'Conta e ajustes'
+- tapOn: 'Tema Noite.*'
+- assertVisible: 'Tema Noite, em uso.*'
+- takeScreenshot: 10-conta-noite
+- tapOn: 'Concluído'
+- extendedWaitUntil:
+    visible: '(Continuar|Começar a ouvir) .*'
+    timeout: 10000
+- takeScreenshot: 11-inicio-noite
+- tapOn:
+    text: 'Biblioteca'
+    index: 0
+- extendedWaitUntil:
+    visible: 'Opções de .*'
+    timeout: 10000
+- takeScreenshot: 12-biblioteca-noite
+- tapOn:
+    text: 'Início'
+    index: 0
+# Automático liga e desliga. É uma CHAVE (como no app Ajustes): tocar no
+# título não faz nada; o segundo elemento chamado «Automático» é a chave.
+- tapOn: 'Conta e ajustes'
+- tapOn:
+    text: 'Automático'
+    index: 1
+- assertVisible: 'Tema (Vidro|Noite), em uso pelo modo automático'
+- takeScreenshot: 13-conta-automatico
+- tapOn:
+    text: 'Automático'
+    index: 1
+- assertNotVisible: '.*pelo modo automático'
+# Voz da leitura: entra e volta
+- tapOn: 'Voz da leitura.*'
+- extendedWaitUntil:
+    visible: 'Voz .*, em uso'
+    timeout: 15000
+- takeScreenshot: 14-voz
+- tapOn: 'Voltar'
+- assertVisible: 'Tema Vidro.*'
+# Volta ao Vidro (o padrão) para as etapas seguintes
+- tapOn: 'Tema Vidro.*'
+- assertVisible: 'Tema Vidro, em uso.*'
+- tapOn: 'Concluído'
+- extendedWaitUntil:
+    visible: '(Continuar|Começar a ouvir) .*'
+    timeout: 10000
+- takeScreenshot: 15-inicio-vidro

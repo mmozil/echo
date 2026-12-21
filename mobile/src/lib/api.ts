@@ -36,16 +36,44 @@ api.interceptors.request.use(async (config) => {
   return config;
 });
 
+// Um desvio só para o login por sessão vencida.
+// 🚨 Com um livro aberto POR CIMA das abas e outro sendo preparado, a lista
+//    (montada por baixo) consulta a cada 2 s: cada 401 mandava de novo para
+//    /login, a tela remontava e o que se digitava sumia — medido: 15 respostas
+//    401 em 7 s, e-mail apagado, ninguém conseguia entrar. Agora fecha o que
+//    está por cima e TROCA as abas pelo login: nada da sessão vencida fica
+//    montado consultando (e não sobra uma segunda cópia das abas na pilha).
+let indoParaLogin = false;
+/** Solta a trava: ao entrar, e quando o login sai de cena sem ninguém entrar. */
+export function liberarDesvio() { indoParaLogin = false; }
+export function irParaLogin() {
+  if (indoParaLogin) return;
+  indoParaLogin = true;
+  try {
+    if (router.canDismiss()) router.dismissAll();
+    router.replace('/login');
+  } catch {}
+}
+
 // 401 → limpar token e levar pra login
 api.interceptors.response.use(
   (r) => r,
   async (err) => {
-    if (err.response?.status === 401) {
+    // 🚨 Menos no próprio login e no cadastro: senha errada também volta 401, e
+    //    mandar para /login quem já está nele remontava a tela — o e-mail e a
+    //    senha digitados sumiam junto com o aviso de senha incorreta.
+    const ehEntrada = /\/api\/auth\/(login|register)\b/.test(String(err.config?.url ?? ''));
+    if (err.response?.status === 401 && !ehEntrada) {
+      // 🚨 Um 401 ATRASADO — pedido que saiu com o token velho (ou sem token) e
+      //    voltou depois que alguém entrou — não pode apagar o token NOVO.
+      const atual = await SecureStore.getItemAsync('echo_token').catch(() => null);
+      const enviado = String(err.config?.headers?.Authorization ?? '');
+      if (atual && enviado !== `Bearer ${atual}`) return Promise.reject(err);
       // A sessão vence (30 dias, renovados pelo uso). Sem mandar para o login
       // aqui, o app ficaria numa tela de leitura que não carrega mais nada.
       tokenEmMemoria = null;
       await SecureStore.deleteItemAsync('echo_token').catch(() => {});
-      try { router.replace('/login'); } catch {}
+      irParaLogin();
     }
     return Promise.reject(err);
   }
@@ -56,6 +84,7 @@ export async function login(email: string, password: string) {
   const r = await api.post('/api/auth/login', { email, password });
   tokenEmMemoria = r.data.token;
   await SecureStore.setItemAsync('echo_token', r.data.token);
+  liberarDesvio();
   return r.data;
 }
 

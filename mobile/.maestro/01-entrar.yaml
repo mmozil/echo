@@ -1,0 +1,41 @@
+# 1 · Entrar — a porta do app (build 16: a tela inicial agora é o Início).
+#
+# Roda num simulador de iPhone na nuvem da EAS, contra o binário de verdade.
+# Conta de teste `maestro@discoo.test` (segredos MAESTRO_EMAIL/MAESTRO_SENHA
+# no ambiente production da EAS) — NUNCA a do dono.
+appId: com.hovio.echo
+env:
+  EMAIL: ${MAESTRO_EMAIL}
+  SENHA: ${MAESTRO_SENHA}
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'Entrar'
+    timeout: 30000
+- takeScreenshot: 01-login
+- tapOn: 'E-mail'
+- inputText: ${EMAIL}
+# Senha errada primeiro: o aviso aparece e o e-mail NÃO some (até o build 16
+# a tela remontava e apagava os dois campos).
+- tapOn: 'Senha'
+- inputText: 'senha-errada-de-proposito'
+- hideKeyboard
+- tapOn: 'Entrar na sua conta'
+- extendedWaitUntil:
+    visible: 'E-mail ou senha incorretos'
+    timeout: 15000
+- tapOn: 'OK'
+- assertVisible: ${EMAIL}
+- takeScreenshot: 01b-senha-errada
+- tapOn: 'Senha'
+- eraseText: 40
+- inputText: ${SENHA}
+- hideKeyboard
+- tapOn: 'Entrar na sua conta'
+# Passou do login: a barra de abas NATIVA e o Início desenharam.
+- extendedWaitUntil:
+    visible: 'Início'
+    timeout: 30000
+- assertVisible: 'Conta e ajustes'
+- takeScreenshot: 02-inicio

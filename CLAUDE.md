@@ -123,11 +123,20 @@ O dono achou o build 15 «muito feio» e escolheu, num quadro com três direçõ
 - 🚨 **O tema é lido ANTES da 1ª tela** (`SplashScreen.preventAutoHideAsync` até fontes + tema): sem isso, quem usa Noite via um lampejo do Vidro a cada abertura.
 - 🚨 **Metadado de autor mente**: um .docx gerado por script diz «python-docx». `autorDe()` só deixa passar nome de gente (2+ palavras, sem número, sem assinatura de programa).
 - 🚨 **Branco sobre capa colorida**: a 1ª paleta das capas do Vidro dava 3,7:1 (medido). As cores foram escurecidas para ≥ 4,9:1 e o texto pequeno sobre cor vai em branco CHEIO (a 80% caía abaixo de 4,5).
-- 🚨 **Sair esvazia o cache** (`qc.clear()`, também no 401): o avatar e a voz são consultas com cache, e entrar com outra conta em menos de 5 min mostrava o nome da anterior.
+- 🚨 **Sair esvazia o cache** (`qc.clear()`): o avatar e a voz são consultas com cache, e entrar com outra conta em menos de 5 min mostrava o nome da anterior. ⚠️ *Corrigido no build 17:* dizíamos «também no 401», e só o 401 da LISTA limpava — o login depois de sessão vencida mostrava livros, nome e e-mail da conta anterior. Agora o login faz `qc.resetQueries()`.
 - 🚨 Na web, `flex: 0` com largura vira `flex-basis: 0%` e zerou os cartões da fileira de recentes. Com largura fixa, não ponha flex.
 - `CFBundleDevelopmentRegion: pt-BR` + `CFBundleAllowMixedLocalizations` no `app.json`: os textos do próprio sistema (a lupa, «Cancelar» dos menus) saem em português. Só vale com build nativo.
 - Na web de teste a barra de abas nativa aparece no ALTO (é o desenho web do expo-router). No iPhone ela é a barra de baixo.
 - Testes da web: `teste_app_web_v3.js` (51/51, com controle: fundo do Vidro `#F6F5FA` → Papel `#F7F3EC`), `teste_reabrir_v2.js` 10/10, `teste_voz_v2.js` 8/8, `teste_voz2_v2.js` 9/9, `teste_acrescentando_v2.js` 5/5 (pede o livro em «acrescentando» no banco local antes), IA 13/13, histórico 16/16, podcast 9/9. As pílulas de Velocidade/Voz agora existem também no mini player: no «Tocando agora» o seletor é `.last()`.
+
+### Build 17 (21/12/2026) — o login, que três caminhos quebravam
+Achado ao «garantir a jornada inteira» do build 16. Nenhum dos três nasceu no 16; todos medidos antes e depois.
+- 🚨 **Senha errada apagava o e-mail e a senha.** O interceptor de 401 tratava o 401 do PRÓPRIO login como sessão vencida e fazia `replace('/login')` em quem já estava lá: a tela remontava. Agora `/api/auth/login|register` fica de fora.
+- 🚨 **Depois de sessão vencida, quem entrava via a conta anterior** (livros, «Boa tarde, Teste», e-mail na Conta — medido 3,4 s depois). Só o 401 da LISTA esvaziava o cache; um 401 vindo do leitor não. O login agora faz `qc.resetQueries()` e fecha o que ficou por baixo (`dismissAll` + `replace('/')`).
+- 🚨 **Login travado**: com um livro aberto por cima das abas e outro em «processando», a lista montada por baixo consultava a cada 2 s → **15 respostas 401 em 7 s**, cada uma remontando o login e apagando o que se digitava. Agora `irParaLogin()` (api.ts) desvia UMA vez, fecha o que está por cima e troca as abas pelo login. A trava solta ao entrar e quando o login sai de cena sem ninguém entrar (`liberarDesvio()` no desmonte) — senão, voltando por gesto da Conta, nada levaria mais ao login.
+- **401 atrasado** (pedido com o token velho que volta depois de entrar) não apaga mais o token novo: compara o `Authorization` do pedido com o token atual.
+- **Teste no simulador da EAS precisa de plano pago** (`maestro_test jobs requires a paid plan`). Os fluxos estão prontos em `mobile/.maestro/` (7 etapas, desenho do build 16) e o workflow só de verificação em `.eas/workflows/verificar-jornada.yml`; a conta de teste `maestro@discoo.test` existe em produção com 1 PDF.
+- Testes da web: `teste_jornada_restante.js` 38/38 (Ver tudo, busca → trecho, capítulos, Texto|Páginas, Link, Automático claro/escuro, sessão vencida, senha errada, troca de conta) + bateria anterior inteira 121/121. Renomear/apagar/tentar de novo usam folha nativa do iOS (na web `Alert` não faz nada): o código é idêntico ao do build 15, linha a linha.
 
 ## Arquitetura
 

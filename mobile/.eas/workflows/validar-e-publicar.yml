@@ -51,13 +51,17 @@ jobs:
     name: Percorrer as telas
     needs: [build_simulador]
     type: maestro
+    environment: production
     params:
       build_id: ${{ needs.build_simulador.outputs.build_id }}
-      flow_path: |
-        .maestro/01-login.yaml
-        .maestro/02-biblioteca-e-volta.yaml
-        .maestro/03-leitor-telas-e-capitulos.yaml
-        .maestro/04-player-e-leitura.yaml
+      flow_path:
+        - .maestro/01-entrar.yaml
+        - .maestro/02-inicio-e-abas.yaml
+        - .maestro/03-conta-e-temas.yaml
+        - .maestro/04-leitor.yaml
+        - .maestro/05-player.yaml
+        - .maestro/06-ia.yaml
+        - .maestro/07-adicionar-e-sair.yaml
 
   # ── 4 · so' agora ──────────────────────────────────────────────────────
   publicar:

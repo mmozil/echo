@@ -1,0 +1,31 @@
+# 7 · Adicionar (as 5 entradas) e Sair da conta pela Conta.
+appId: com.hovio.echo
+---
+- launchApp
+- extendedWaitUntil:
+    visible: 'Adicionar'
+    timeout: 30000
+- tapOn:
+    text: 'Adicionar'
+    index: 0
+- extendedWaitUntil:
+    visible: 'Fotografar páginas'
+    timeout: 8000
+- assertVisible: 'Fotos da galeria'
+- assertVisible: 'Arquivo'
+- assertVisible: 'Colar texto'
+- assertVisible: 'Link'
+- takeScreenshot: 26-adicionar
+- tapOn: 'Fechar'
+- tapOn: 'Conta e ajustes'
+- scrollUntilVisible:
+    element: 'Sair da conta'
+- tapOn: 'Sair da conta'
+# Confirmação do sistema: o botão destrutivo «Sair».
+- tapOn:
+    text: 'Sair'
+    index: 0
+- extendedWaitUntil:
+    visible: 'Entrar'
+    timeout: 15000
+- takeScreenshot: 27-saiu
