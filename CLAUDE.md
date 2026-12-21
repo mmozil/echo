@@ -32,7 +32,7 @@ npx expo start --dev-client   # 🚨 NÃO Expo Go — ver abaixo
 
 App nativo React Native + Expo SDK 54, mesmo backend. Compartilha login/progresso com a versão web automaticamente via JWT em SecureStore + `PUT /api/documents/{id}/progress`.
 
-- **Estrutura:** Expo Router (file-based) — `app/_layout.tsx`, `app/login.tsx`, `app/index.tsx` (library), `app/reader/[id].tsx`
+- **Estrutura:** Expo Router (file-based) — `app/_layout.tsx`, `app/login.tsx`, `app/index.tsx` (library), `app/reader/[id].tsx`, `app/fotos.tsx`, `app/adicionar.tsx`, `app/ia/[id].tsx`, `app/buscar.tsx`, `app/ajustes.tsx`
 - **Áudio:** **`react-native-track-player` v4** (background + controles na tela de bloqueio). `expo-av` continua no `package.json` como sobra da fase anterior, **sem um único import** — não é o motor.
 - 🚨 **Expo Go NÃO serve.** O `TrackPlayerModule` é código nativo e não existe lá: no Expo Go o app abre e simplesmente não sai som, e o diagnóstico natural (errado) é "o áudio do mobile quebrou". Usar dev-client ou build nativo.
 - 🚨 **`react-native-track-player` NÃO entra em `plugins` do `app.json`.** A versão 4.1.2 não traz `app.plugin.js`, e listá-la ali fazia `npx expo config`/`prebuild`/`eas build` **abortar** antes de gerar o projeto nativo (*"Verify that react-native-track-player includes a config plugin"*) — nenhum binário podia ser produzido. O pacote não precisa de plugin: o `AndroidManifest.xml` dele já declara o `MusicService` com `foregroundServiceType="mediaPlayback"`, e as permissões estão em `android.permissions`.
@@ -40,6 +40,34 @@ App nativo React Native + Expo SDK 54, mesmo backend. Compartilha login/progress
 - **Highlights:** `react-native-svg` com mesma técnica de path do web (1 path com sub-paths round-rect por linha da frase)
 - **PDF rendering:** PNG do servidor (`/api/documents/{id}/pages/{p}.png`) — sem PDF.js no mobile, mesma estratégia do fallback web
 - **Sync:** progresso salva em cada chunk transition; web detecta no foco da aba via `GET /api/documents/{id}`
+
+### O app com tudo da web (21/12/2026 — versão 0.2.0, build 12)
+
+O que a web ganhou em 21/12 chegou ao app, com as mesmas rotas do servidor (nenhuma rota nova):
+
+| Onde | O quê | Arquivo |
+|---|---|---|
+| Biblioteca | **+ Adicionar**: fotografar páginas · fotos da galeria · arquivo (o seletor do iOS já mostra iCloud, Drive, OneDrive, Dropbox) · colar texto · link. Cartão com andamento (`status_detalhe`, consulta a cada 2 s) e erro com a frase do servidor; tocar e segurar = renomear/apagar; sem rede, lista os livros baixados | `app/index.tsx` |
+| Fotos | Câmera ou galeria (a **ordem do toque** é a ordem das páginas), reduz a **2.600 px** — o mesmo teto do OCR no servidor (`_LADO_MAXIMO_FOTO`) —, até 60 por envio. `?docId=` acrescenta no fim | `app/fotos.tsx` |
+| Texto / link | `?modo=texto\|link` | `app/adicionar.tsx` |
+| Leitor | Capítulo pelo **trecho** (`src/lib/capitulo.ts`, mesma lógica da web) · menu **⋯**: marcadores com nota, IA, acrescentar páginas, baixar, renomear · timer para dormir (minutos ou fim do capítulo; some sem sumário) · retoma no ponto salvo **dentro** do trecho | `app/reader/[id].tsx` |
+| IA | Resumo · Perguntar · Quiz · Podcast, do livro ou do capítulo (`paginas:A-B`) | `app/ia/[id].tsx` |
+| Offline | Áudio do livro em `documentDirectory/echo/<id>/` + `livro.json` (voz, marcas de tempo, detalhe e sumário). O player usa o arquivo **só se a voz bate** | `src/lib/offline.ts` |
+
+- 🚨 **O podcast toca no MESMO player do livro.** `tocarAvulso` guarda a posição do livro; sair da tela da IA encerra o podcast e o leitor recarrega o trecho no ponto em que estava. O avanço automático e o salvar progresso **ignoram** o player enquanto há áudio avulso — sem isso o fim do podcast recomeçava o livro e a posição do podcast era gravada como a do livro.
+- 🚨 **Alert, seletor de arquivo e câmera não abrem enquanto um Modal sai de cena** (a chamada some, sem erro). Toda ação que nasce numa folha espera ~380 ms (`depoisDeFechar`).
+- 🚨 **Envio multipart:** no iPhone o `FormData` leva `{uri, name, type}` e o React Native põe a fronteira; no navegador isso vira o texto `[object Object]` (422). `formulario()` em `api.ts` trata os dois.
+- **Testar na web** (só para provar telas, não vai para o build): servidor local + `npx expo start --web` com um `metro.config.js` temporário que troca `expo-secure-store` por `localStorage`, e o Chromium com `--disable-web-security` desviando `echo.hovio.com.br` para o local. 🚨 O `npx expo install X -- --no-save` **grava** no package.json mesmo assim — desinstalar e comparar o lockfile com a main antes do commit. 🚨 O Metro no Windows pode servir pacote velho depois de editar: conferir o código no `.bundle` ou subir com `--clear`. 🚨 **edge-tts 7.2.8 já leva 403 da Microsoft** (medido 21/12 na máquina local; a produção está na 7.3.1 do `requirements.txt` e gera voz) — servidor local com voz quebrada é versão velha, não código.
+- 🚨 **O build 11 NÃO foi ao TestFlight**: uma revisão independente achou defeitos, corrigidos no build 12 —
+  - **sem rede a voz nascia Antonio** (o `getVoices` falha) e o livro baixado em outra voz não achava os próprios arquivos: o leitor usa a voz do `livro.json` até a conta responder, e o primeiro play espera a voz da conta até 1,5 s;
+  - **livro `acrescentando` ficava trancado** na biblioteca: `estaLegivel` (pronto **ou** acrescentando) abre e continua;
+  - **download** com 30 s e sem nova tentativa: cada trecho tem **120 s e 3 tentativas** (`baixarTrecho`), arquivo pela metade é apagado;
+  - **timer de minutos** vencido deixava uma faixa terminada carregada: o leitor checa `timerVencido()` no avanço e para no mesmo caminho do fim de capítulo (a checagem saiu de `avancarTrecho`);
+  - tocar numa palavra deixava a página **surda** (carregando preso no caminho rápido) → `finally`; sem rede, toca a página do começo;
+  - **trocar de voz pausado dava play sozinho**; baixar com outro livro baixando prendia o rótulo; apagar não cancelava o download em curso;
+  - **podcast recomeçava** ao trocar de aba (`avulsoAtual()` lembra qual está carregado; fim → volta ao 0) e o **Perguntar mandava as respostas de erro como histórico** (`erro: true` fica fora — provado com controle negativo);
+  - a galeria **não pede mais permissão** (o seletor do iOS só entrega o que a pessoa escolhe) e as imagens reduzidas soltam a memória nativa (`release()`).
+- 🚨 **`validar_fluxo.py` mentia**: o limpador de comentários por regex lia `'*/*'` (o tipo do seletor de arquivo) como início de bloco e apagava código até o próximo `*/` — o mapa saía sem as navegações da biblioteca. Hoje é um leitor de caracteres que respeita aspas.
 
 ## Arquitetura
 

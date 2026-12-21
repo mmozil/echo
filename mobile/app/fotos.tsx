@@ -34,11 +34,19 @@ async function reduzir(f: Foto): Promise<Foto> {
   const maior = Math.max(f.largura, f.altura);
   if (!maior || maior <= LADO_MAXIMO) return f;
   const ctx = ImageManipulator.manipulate(f.uri);
-  if (f.largura >= f.altura) ctx.resize({ width: LADO_MAXIMO });
-  else ctx.resize({ height: LADO_MAXIMO });
-  const img = await ctx.renderAsync();
-  const r = await img.saveAsync({ compress: 0.8, format: SaveFormat.JPEG });
-  return { uri: r.uri, largura: r.width, altura: r.height };
+  try {
+    if (f.largura >= f.altura) ctx.resize({ width: LADO_MAXIMO });
+    else ctx.resize({ height: LADO_MAXIMO });
+    const img = await ctx.renderAsync();
+    try {
+      const r = await img.saveAsync({ compress: 0.8, format: SaveFormat.JPEG });
+      return { uri: r.uri, largura: r.width, altura: r.height };
+    } finally {
+      img.release();   // a imagem decodificada vive no nativo: 60 fotos sem soltar pesam
+    }
+  } finally {
+    ctx.release();
+  }
 }
 
 export default function Fotos() {
@@ -53,22 +61,23 @@ export default function Fotos() {
   const [titulo, setTitulo] = useState('');
   const [ocupado, setOcupado] = useState<string | null>(null);
 
-  async function permissao(tipoPermissao: 'camera' | 'galeria') {
-    const r = tipoPermissao === 'camera'
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+  // Só a CÂMERA pede permissão. A galeria do iOS 14+ (PHPicker) entrega apenas
+  // as fotos que a pessoa escolhe, sem acesso ao rolo inteiro: pedir permissão
+  // ali assustaria à toa — e quem negasse ficaria bloqueado sem motivo.
+  async function permissaoDaCamera() {
+    const r = await ImagePicker.requestCameraPermissionsAsync();
     if (r.granted) return true;
     // 🚨 Recusa explica e LEVA: sem o botão, quem negou uma vez não acha o caminho.
     Alert.alert(
-      tipoPermissao === 'camera' ? 'Sem acesso à câmera' : 'Sem acesso às fotos',
-      'O Discoo precisa dessa permissão para ler as páginas. Ligue nos Ajustes do iPhone.',
+      'Sem acesso à câmera',
+      'O Discoo precisa da câmera para fotografar as páginas. Ligue nos Ajustes do iPhone.',
       [{ text: 'Agora não', style: 'cancel' }, { text: 'Abrir Ajustes', onPress: () => Linking.openSettings() }],
     );
     return false;
   }
 
   async function fotografar() {
-    if (!(await permissao('camera'))) return;
+    if (!(await permissaoDaCamera())) return;
     const r = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.85, exif: false });
     if (r.canceled || !r.assets?.length) return;
     const a = r.assets[0];
@@ -76,7 +85,6 @@ export default function Fotos() {
   }
 
   async function daGaleria() {
-    if (!(await permissao('galeria'))) return;
     const r = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsMultipleSelection: true,

@@ -113,6 +113,35 @@ export function baixandoAgora() { return _emCurso?.docId ?? null; }
 
 export function cancelarDownload() { if (_emCurso) _emCurso.cancelar = true; }
 
+// 🚨 O servidor GERA a voz na hora para trecho nunca ouvido — num livro novo
+//    um trecho pode passar dos 30 s do padrão do axios. Prazo de 2 min e três
+//    tentativas por trecho: um soluço não derruba o download inteiro.
+const PRAZO_TRECHO_MS = 120_000;
+const TENTATIVAS = 3;
+
+async function baixarTrecho(docId: string, idx: number, voz: string, m: Manifesto) {
+  const nome = `${idx}.mp3`;
+  const destino = `${pasta(docId)}${nome}`;
+  let erro: any = null;
+  for (let t = 1; t <= TENTATIVAS; t++) {
+    try {
+      const a = await getChunkAudio(docId, idx, voz, PRAZO_TRECHO_MS);
+      const r = await FS.downloadAsync(audioUrl(a.audio_url), destino, { headers: authHeaders() });
+      if (r.status !== 200) {
+        // O corpo do erro ficou no disco com nome de MP3: apaga para não ocupar espaço.
+        await FS.deleteAsync(destino, { idempotent: true }).catch(() => {});
+        throw new Error(`HTTP ${r.status}`);
+      }
+      m.trechos[idx] = { arquivo: nome, marcas: a.boundaries };
+      return;
+    } catch (e) {
+      erro = e;
+      if (t < TENTATIVAS) await new Promise(ok => setTimeout(ok, 1500 * t));
+    }
+  }
+  throw erro;
+}
+
 /**
  * Baixa o áudio do livro inteiro na voz pedida. Retoma de onde parou: trecho
  * já baixado nesta voz não baixa de novo. Devolve a frase final para a tela.
@@ -152,17 +181,13 @@ export async function baixarLivro(detalhe: DocDetail, voz: string, sumario?: Toc
       while (pos < faltam.length && !estado.cancelar) {
         const idx = faltam[pos++];
         try {
-          const a = await getChunkAudio(docId, idx, voz);
-          const nome = `${idx}.mp3`;
-          const r = await FS.downloadAsync(audioUrl(a.audio_url), `${pasta(docId)}${nome}`, { headers: authHeaders() });
-          if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-          m!.trechos[idx] = { arquivo: nome, marcas: a.boundaries };
+          await baixarTrecho(docId, idx, voz, m!);
           feitos += 1;
           avisar(feitos, m!.total);
           if (feitos % 5 === 0) await gravarManifesto(m!);
         } catch (e) {
           falha = falha ?? e;
-          estado.cancelar = true;   // um caiu: os outros param também
+          estado.cancelar = true;   // um caiu (depois das novas tentativas): os outros param também
         }
       }
     };
@@ -178,9 +203,11 @@ export async function baixarLivro(detalhe: DocDetail, voz: string, sumario?: Toc
   } catch (e: any) {
     const m = await lerManifesto(docId);
     if (m) await gravarManifesto(m).catch(() => {});
-    const frase = e?.response || /HTTP/.test(String(e?.message))
-      ? 'O download parou: o servidor não respondeu. O que já baixou fica guardado.'
-      : 'O download parou: sem conexão. O que já baixou fica guardado.';
+    const frase = e?.code === 'ECONNABORTED'
+      ? 'O download parou: o servidor demorou demais para gerar a voz. O que já baixou fica guardado; toque de novo para continuar.'
+      : e?.response || /HTTP/.test(String(e?.message))
+        ? 'O download parou: o servidor não respondeu. O que já baixou fica guardado.'
+        : 'O download parou: sem conexão. O que já baixou fica guardado.';
     const b = m ? Object.keys(m.trechos).length : 0;
     avisar(b, m?.total ?? 0, frase);
     return frase;

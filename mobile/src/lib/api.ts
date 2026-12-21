@@ -124,6 +124,9 @@ export async function listDocuments(): Promise<DocSummary[]> {
 }
 
 export const estaPronto = (d?: Pick<DocSummary, 'status'>) => !d?.status || d.status === 'pronto';
+/** Abre para leitura: pronto OU recebendo páginas no fim (o servidor mantém o
+ *  livro legível durante o OCR das páginas novas — `add_pages` em main.py). */
+export const estaLegivel = (d?: Pick<DocSummary, 'status'>) => estaPronto(d) || d?.status === 'acrescentando';
 
 // === Entrada de documentos ===
 // Arquivo vindo do seletor do iPhone (Arquivos, Drive, OneDrive, Dropbox) ou
@@ -247,9 +250,10 @@ export async function saveVoice(voice: string) {
   return r.data;
 }
 
-export async function getChunkAudio(docId: string, chunkIndex: number, voice = '') {
+export async function getChunkAudio(docId: string, chunkIndex: number, voice = '', timeout?: number) {
   const r = await api.post(`/api/documents/${docId}/chunks/${chunkIndex}/audio`, null, {
     params: { rate: '+0%', pitch: '+0Hz', voice },
+    ...(timeout ? { timeout } : {}),
   });
   return r.data as {
     audio_url: string;

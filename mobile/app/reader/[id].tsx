@@ -20,7 +20,7 @@ import {
   ensurePlayerSetup, loadAndPlay, play as tpPlay, pause as tpPause,
   jumpBy, seekTo as tpSeek, setRate as tpSetRate, definirAvanco,
   tocandoAvulso, pararAvulso, posicaoAntesDoAvulso,
-  ligarTimer, ouvirTimer, timerAtual, pararSeFimDoCapitulo, type Timer,
+  ligarTimer, ouvirTimer, timerAtual, pararSeFimDoCapitulo, timerVencido, type Timer,
 } from '@/lib/player';
 import {
   getDocument, getChunkAudio, getPageWords, getToc, saveProgress,
@@ -136,6 +136,9 @@ export default function Reader() {
   const [voice, setVoiceLabel] = useState('pt-BR-AntonioNeural');
   const [voices, setVoices] = useState<Voz[]>([]);
   const voiceRef = useRef('pt-BR-AntonioNeural');
+  // Resolve quando a voz da CONTA chega (ou falha). O primeiro play espera por
+  // ela até 1,5 s: sem isso, numa rede lenta o livro começava na voz padrão.
+  const vozPronta = useRef<Promise<void> | null>(null);
   // Estado do TrackPlayer (lockscreen-aware)
   const playbackState = usePlaybackState();
   const progress = useProgress(250); // 250ms tick — suave pra highlight
@@ -258,14 +261,22 @@ export default function Reader() {
   }, [chunkIdx, data?.document?.id, viewMode]);
 
   // Voz salva na conta — mesma da web
+  // 🚨 Sem rede o getVoices não volta, e a voz ficaria na padrão: um livro
+  //    baixado em outra voz não acharia os próprios arquivos e pediria a rede.
+  //    Até a conta responder, vale a voz em que o livro foi BAIXADO.
   useEffect(() => {
-    getVoices()
+    let daConta = false;
+    lerManifesto(docId).then((m) => {
+      if (m && !daConta) { voiceRef.current = m.voz; setVoiceLabel(m.voz); }
+    }).catch(() => {});
+    vozPronta.current = getVoices()
       .then(({ voices: vs, selected }) => {
+        daConta = true;
         setVoices(vs);
         if (selected) { voiceRef.current = selected; setVoiceLabel(selected); }
       })
       .catch(() => {});
-  }, []);
+  }, [docId]);
 
   // Toca chunk com proteção anti-overlap (TrackPlayer)
   const playChunk = useCallback(async (idx: number, seekToMs = 0) => {
@@ -286,6 +297,9 @@ export default function Reader() {
     const seq = ++playSeqRef.current;
     setIsLoadingAudio(true);
     try {
+      if (vozPronta.current) {
+        await Promise.race([vozPronta.current, new Promise((ok) => setTimeout(ok, 1500))]);
+      }
       // Baixado nesta voz? Toca do aparelho — com ou sem rede.
       const local = await trechoLocal(docId, idx, voiceRef.current);
       const audio = local ? null : await getChunkAudio(docId, idx, voiceRef.current);
@@ -344,7 +358,7 @@ export default function Reader() {
       }
       // Timer «fim do capítulo»: o capítulo acabou → para AQUI, e o próximo
       // play começa no capítulo seguinte (não repete o fim do anterior).
-      if (await pararSeFimDoCapitulo(capituloDe(nextIdx - 1) !== capituloDe(nextIdx))) {
+      if (timerVencido() || await pararSeFimDoCapitulo(capituloDe(nextIdx - 1) !== capituloDe(nextIdx))) {
         soundChunkIdxRef.current = -1;
         retomarMsRef.current = 0;
         setChunkIdx(nextIdx);
@@ -458,6 +472,13 @@ export default function Reader() {
       await playChunk(target.chunkIdx, target.offsetMs);
     } catch (e: any) {
       console.warn('handlePagePress:', e);
+      // Sem rede as palavras da página não chegam: toca a página do começo
+      // (do aparelho, se o livro estiver baixado) em vez de não fazer nada.
+      const daPagina = semResposta(e) ? data.chunks.find(c => c.page === page) : undefined;
+      if (daPagina) { setIsLoadingAudio(false); await playChunk(daPagina.index, 0); }
+    } finally {
+      // 🚨 Sem isto, tocar outra palavra do MESMO trecho (caminho rápido do
+      //    playChunk, que não mexe no carregando) deixava a página surda.
       setIsLoadingAudio(false);
     }
   }, [data, docId, pageWords, pageTimings, playChunk, isLoadingAudio]);
@@ -536,9 +557,15 @@ export default function Reader() {
 
   function baixar() {
     if (!data) return;
-    if (baixandoAgora() === docId) {
+    const emCurso = baixandoAgora();
+    if (emCurso === docId) {
       setMaisAberto(false);
       cancelarDownload();
+      return;
+    }
+    if (emCurso) {
+      fecharEDepois(() => Alert.alert('Ouvir sem internet',
+        'Outro livro está baixando agora. Espere ele terminar, ou pare o download dele no menu daquele livro.'));
       return;
     }
     const faltam = data.chunks.length - (baixado && baixado.voz === voiceRef.current ? baixado.baixados : 0);
@@ -553,6 +580,8 @@ export default function Reader() {
         { text: 'Baixar', onPress: async () => {
           setBaixando({ feitos: data.chunks.length - faltam, total: data.chunks.length });
           const frase = await baixarLivro(data, voiceRef.current, toc);
+          setBaixando(null);
+          estadoDoLivro(docId).then(setBaixado).catch(() => {});
           Alert.alert('Ouvir sem internet', frase);
         } },
       ],
@@ -792,8 +821,15 @@ export default function Reader() {
             saveVoice(v).catch(() => {});
             // O trecho carregado é da voz antiga: sem zerar isto, o caminho
             // rápido do playChunk faria só um seek e continuaria na voz velha.
+            // Pausado continua pausado — a voz nova entra no próximo play.
+            const tocava = isPlaying && !tocandoAvulso();
+            if (soundChunkIdxRef.current >= 0) retomarMsRef.current = posMs;
             soundChunkIdxRef.current = -1;
-            await playChunk(chunkIdx, posMs);
+            if (tocava) {
+              const ms = retomarMsRef.current ?? 0;
+              retomarMsRef.current = null;
+              await playChunk(chunkIdx, ms);
+            }
           }}
         />
       </View>

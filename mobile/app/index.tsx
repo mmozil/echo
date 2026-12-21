@@ -25,10 +25,10 @@ import { router } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import Svg, { Path } from 'react-native-svg';
 import {
-  coverUrl, listDocuments, logout, initAuthToken, estaPronto, enviarArquivo, tentarDeNovo,
+  coverUrl, listDocuments, logout, initAuthToken, estaLegivel, enviarArquivo, tentarDeNovo,
   apagarDocumento, renomearDocumento, fraseDoErro, type DocSummary,
 } from '@/lib/api';
-import { livrosBaixados, apagarBaixado, type Manifesto } from '@/lib/offline';
+import { livrosBaixados, apagarBaixado, baixandoAgora, cancelarDownload, type Manifesto } from '@/lib/offline';
 import { tipo, espaco, raio, perigo, useTema, useAcento, type Paleta } from '@/lib/theme';
 import { Toque, Progresso } from '@/components/Toque';
 import { Folha, LinhaFolha } from '@/components/Folha';
@@ -116,7 +116,7 @@ export default function Biblioteca() {
       ]);
       return;
     }
-    if (d.status === 'processando' || d.status === 'acrescentando') {
+    if (d.status === 'processando') {
       Alert.alert(d.title, (d.status_detalhe || 'Preparando o documento') + '. Ele abre assim que terminar.');
       return;
     }
@@ -140,6 +140,9 @@ export default function Biblioteca() {
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Apagar', style: 'destructive', onPress: async () => {
         try {
+          // Baixando este livro? Para antes: senão o download segue gravando
+          // numa pasta que acabou de ser apagada.
+          if (baixandoAgora() === d.id) cancelarDownload();
           await apagarDocumento(d.id);
           await apagarBaixado(d.id).catch(() => {});
         } catch (e) { Alert.alert('Não apaguei', fraseDoErro(e)); }
@@ -172,14 +175,14 @@ export default function Biblioteca() {
 
   // Em andamento = tem progresso e nao terminou. O mais recente abre a tela.
   const emCurso = (docs ?? [])
-    .filter(d => estaPronto(d))
+    .filter(d => estaLegivel(d))
     .filter(d => (d.current_chunk ?? 0) > 0 && (d.current_chunk ?? 0) < (d.total_chunks ?? 1) - 1)
     .sort((a, b) => String(b.last_read_at ?? '').localeCompare(String(a.last_read_at ?? '')));
   const retomar = emCurso[0];
   const demais = (docs ?? []).filter(d => d.id !== retomar?.id);
 
   // Só abre o que está pronto; o resto explica o que está acontecendo.
-  const abrir = (d: DocSummary) => (estaPronto(d) ? router.push(`/reader/${d.id}` as any) : opcoesDoLivro(d));
+  const abrir = (d: DocSummary) => (estaLegivel(d) ? router.push(`/reader/${d.id}` as any) : opcoesDoLivro(d));
 
   return (
     <SafeAreaView style={estilos.tela} edges={['top', 'left', 'right']}>
@@ -410,13 +413,15 @@ function CartaoLivro({ item, onPress, onLongPress }: {
   const [semCapa, setSemCapa] = useState(false);
   const f = (item.current_chunk ?? 0) / Math.max(1, (item.total_chunks ?? 1) - 1);
   const comecou = (item.current_chunk ?? 0) > 0;
-  const preparando = item.status === 'processando' || item.status === 'acrescentando';
+  // Recebendo páginas novas, o livro continua aberto: capa normal, só a meta avisa.
+  const preparando = item.status === 'processando';
+  const acrescentando = item.status === 'acrescentando';
   const falhou = item.status === 'erro';
   // Capa só existe depois de pronto: pedir antes é 404 e o cartão piscaria.
   const temCapa = !preparando && !falhou && !semCapa;
 
   const rotulo = falhou ? `${item.title}. Não deu certo: ${item.status_detalhe || ''}. Toque para ver as opções.`
-    : preparando ? `${item.title}. ${item.status_detalhe || 'Preparando'}.`
+    : preparando || acrescentando ? `${item.title}. ${item.status_detalhe || 'Preparando'}.`
     : comecou ? `${item.title}, ${Math.round(f * 100)} por cento lido` : item.title;
 
   return (
@@ -460,7 +465,8 @@ function CartaoLivro({ item, onPress, onLongPress }: {
         <Text numberOfLines={2} style={estilos.cartaoTitulo}>{item.title}</Text>
         <Text style={[estilos.cartaoMeta, falhou && estilos.cartaoMetaErro]}>
           {falhou ? 'Toque para ver as opções'
-            : preparando ? (item.status === 'acrescentando' ? 'Acrescentando páginas' : 'Preparando')
+            : preparando ? 'Preparando'
+            : acrescentando ? 'Acrescentando páginas'
             : `${comecou ? `${Math.round(f * 100)}% · ` : ''}${paginas(item.total_pages)}`}
         </Text>
       </View>

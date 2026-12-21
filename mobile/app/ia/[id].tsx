@@ -23,7 +23,9 @@ import {
   iaStatus, iaLer, iaGerar, iaPerguntar, podcastUrl, authHeaders, coverUrl, fraseDoErro,
   type TipoIa, type ResultadoIa, type PerguntaQuiz, type RespostaIa,
 } from '@/lib/api';
-import { tocarAvulso, tocandoAvulso, pararAvulso, play as tpPlay, pause as tpPause } from '@/lib/player';
+import {
+  tocarAvulso, tocandoAvulso, pararAvulso, avulsoAtual, play as tpPlay, pause as tpPause, seekTo as tpSeek,
+} from '@/lib/player';
 import { tipo, espaco, raio, perigo, sucesso, useTema, useAcento, type Paleta } from '@/lib/theme';
 import { Toque } from '@/components/Toque';
 
@@ -315,17 +317,23 @@ function Podcast({ docId, escopo, dados, tituloLivro }: {
   const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
   const estado = usePlaybackState();
   const progresso = useProgress(1000);
-  const [carregado, setCarregado] = useState(false);
+  const url = podcastUrl(docId, escopo);
+  // Trocar de aba e voltar remonta esta parte: o podcast que já está no
+  // player continua de onde estava, não recomeça.
+  const [carregado, setCarregado] = useState(() => avulsoAtual() === url);
   const tocando = carregado && tocandoAvulso() && estado.state === State.Playing;
 
   async function ouvir() {
     try {
-      if (carregado && tocandoAvulso()) {
-        if (estado.state === State.Playing) await tpPause(); else await tpPlay();
+      if (carregado && avulsoAtual() === url) {
+        if (estado.state === State.Playing) { await tpPause(); return; }
+        // Terminou: «Continuar» sobre a faixa no fim não tocaria nada.
+        if (estado.state === State.Ended) await tpSeek(0);
+        await tpPlay();
         return;
       }
       await tocarAvulso({
-        url: podcastUrl(docId, escopo),
+        url,
         title: dados.titulo || 'Podcast',
         artist: tituloLivro,
         artwork: coverUrl(docId).uri,
@@ -367,7 +375,7 @@ function Perguntar({ docId, escopo }: { docId: string; escopo: string }) {
   const ac = useAcento();
   const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
   const [pergunta, setPergunta] = useState('');
-  const [conversa, setConversa] = useState<Array<{ pergunta: string } & Partial<RespostaIa>>>([]);
+  const [conversa, setConversa] = useState<Array<{ pergunta: string; erro?: boolean } & Partial<RespostaIa>>>([]);
   const [esperando, setEsperando] = useState(false);
   const rolagem = useRef<ScrollView>(null);
 
@@ -375,7 +383,7 @@ function Perguntar({ docId, escopo }: { docId: string; escopo: string }) {
     const p = pergunta.trim();
     if (!p || esperando) return;
     const historico = conversa
-      .filter(x => x.resposta)
+      .filter(x => x.resposta && !x.erro)   // aviso de erro não é contexto do livro
       .slice(-4)
       .map(x => ({ pergunta: x.pergunta, resposta: x.resposta! }));
     setConversa(prev => [...prev, { pergunta: p }]);
@@ -385,7 +393,7 @@ function Perguntar({ docId, escopo }: { docId: string; escopo: string }) {
       const r = await iaPerguntar(docId, p, escopo, historico);
       setConversa(prev => prev.map((x, i) => (i === prev.length - 1 ? { ...x, ...r } : x)));
     } catch (e) {
-      setConversa(prev => prev.map((x, i) => (i === prev.length - 1 ? { ...x, resposta: `⚠︎ ${fraseDoErro(e)}`, paginas: [] } : x)));
+      setConversa(prev => prev.map((x, i) => (i === prev.length - 1 ? { ...x, resposta: `⚠︎ ${fraseDoErro(e)}`, paginas: [], erro: true } : x)));
     } finally {
       setEsperando(false);
     }

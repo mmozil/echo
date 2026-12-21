@@ -33,12 +33,6 @@ export async function avancarTrecho() {
   //    podcast disparava o avanço e o livro recomeçava sozinho no trecho
   //    seguinte ao último ouvido.
   if (_avulso || !_avancar) return;
-  // Reserva do timer em minutos: se o relógio do JS foi segurado pelo sistema
-  // com o app em segundo plano, o fim do trecho é a próxima chance de parar.
-  if (_timer?.modo === 'minutos' && Date.now() >= _timer.ate) {
-    ligarTimer(null);
-    return;
-  }
   try {
     await _avancar();
   } catch (e) {
@@ -63,6 +57,10 @@ export async function pararAvulso() {
 // Onde o livro estava quando o podcast entrou — para retomar no mesmo ponto.
 let _posAntesDoAvulso = 0;
 export function posicaoAntesDoAvulso() { return _posAntesDoAvulso; }
+// Qual áudio avulso está no player: trocar de aba na tela da IA e voltar não
+// pode recomeçar o podcast do zero.
+let _urlAvulso = '';
+export function avulsoAtual() { return _avulso ? _urlAvulso : ''; }
 
 export async function tocarAvulso(track: TrackMeta) {
   await ensurePlayerSetup();
@@ -70,6 +68,7 @@ export async function tocarAvulso(track: TrackMeta) {
     try { _posAntesDoAvulso = (await TrackPlayer.getProgress()).position * 1000; } catch { _posAntesDoAvulso = 0; }
   }
   _avulso = true;
+  _urlAvulso = track.url;
   await TrackPlayer.reset();
   await TrackPlayer.add({ ...track, pitchAlgorithm: PitchAlgorithm.Voice });
   await TrackPlayer.play();
@@ -112,6 +111,17 @@ export function ligarTimer(opcao: number | 'capitulo' | null) {
     }, opcao * 60_000);
   }
   avisarTimer();
+}
+
+/**
+ * Reserva do timer em minutos: se o relógio do JS foi segurado pelo sistema
+ * com o app em segundo plano, o fim do trecho é a próxima chance de parar.
+ * Quem chama (o avanço do leitor) para ALI e deixa o próximo trecho pronto.
+ */
+export function timerVencido(): boolean {
+  if (_timer?.modo !== 'minutos' || Date.now() < _timer.ate) return false;
+  ligarTimer(null);
+  return true;
 }
 
 /** Chamado pelo avanço do livro: se o timer é «fim do capítulo», para e desliga. */
