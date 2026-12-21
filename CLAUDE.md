@@ -32,7 +32,7 @@ npx expo start --dev-client   # 🚨 NÃO Expo Go — ver abaixo
 
 App nativo React Native + Expo SDK 54, mesmo backend. Compartilha login/progresso com a versão web automaticamente via JWT em SecureStore + `PUT /api/documents/{id}/progress`.
 
-- **Estrutura:** Expo Router (file-based) — `app/_layout.tsx`, `app/login.tsx`, `app/index.tsx` (library), `app/reader/[id].tsx`, `app/fotos.tsx`, `app/adicionar.tsx`, `app/ia/[id].tsx`, `app/buscar.tsx`, `app/ajustes.tsx`
+- **Estrutura:** Expo Router (file-based) — `app/_layout.tsx`, `app/login.tsx`, **abas** em `app/(abas)/` (`index.tsx` = biblioteca, `buscar.tsx`, `ajustes.tsx`, `_layout.tsx`), `app/reader/[id].tsx`, `app/fotos.tsx`, `app/adicionar.tsx`, `app/ia/[id].tsx`
 - **Áudio:** **`react-native-track-player` v4** (background + controles na tela de bloqueio). `expo-av` continua no `package.json` como sobra da fase anterior, **sem um único import** — não é o motor.
 - 🚨 **Expo Go NÃO serve.** O `TrackPlayerModule` é código nativo e não existe lá: no Expo Go o app abre e simplesmente não sai som, e o diagnóstico natural (errado) é "o áudio do mobile quebrou". Usar dev-client ou build nativo.
 - 🚨 **`react-native-track-player` NÃO entra em `plugins` do `app.json`.** A versão 4.1.2 não traz `app.plugin.js`, e listá-la ali fazia `npx expo config`/`prebuild`/`eas build` **abortar** antes de gerar o projeto nativo (*"Verify that react-native-track-player includes a config plugin"*) — nenhum binário podia ser produzido. O pacote não precisa de plugin: o `AndroidManifest.xml` dele já declara o `MusicService` com `foregroundServiceType="mediaPlayback"`, e as permissões estão em `android.permissions`.
@@ -80,6 +80,30 @@ O que a web ganhou em 21/12 chegou ao app, com as mesmas rotas do servidor (nenh
 - 🚨 **Envio recusado com «A required Apple agreement is missing or has expired»** (21/12): a Apple emitiu licença nova do programa (29/10/2026) e o envio parou até o **titular da conta** aceitar — em developer.apple.com/account (licença) e appstoreconnect.apple.com/business (acordo de apps gratuitos; o de apps PAGOS não é preciso para TestFlight). Fica no Chrome «Central Fleet» (appcentralfleet@). Depois de aceitar, a Apple levou **~15 min** para liberar. Diagnóstico: com a chave do `eas.json`, `GET /v1/apps/6815933331` devolve 403 `FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED` enquanto não propagou, e 200 quando liberou.
 - **Testes na web que provam essas correções** (todos com controle negativo — o código antigo FALHA neles): podcast sai e volta (9/9), voz trocada pausada (8/8), troca dupla + toque na palavra (9/9, com a 1ª voz atrasada 3,5 s de propósito), histórico do Perguntar (16/16). 🚨 Trecho de teste curto (5 s) **termina sozinho** — «está pausado» se prova pela posição IGUAL à de antes, não só pelo ícone; e zerar o progresso antes de cada rodada (a retomada cai perto do fim). 🚨 No navegador o player **não põe `<audio>` na página**: medir «está tocando» pela posição que anda, nunca por `audio.paused`. 🚨 Com «Tocando agora» aberto, o ícone de play da barra pequena continua «visível» para o Playwright, mas coberto — clicar no **último**.
 - 🚨 **`validar_fluxo.py` mentia**: o limpador de comentários por regex lia `'*/*'` (o tipo do seletor de arquivo) como início de bloco e apagava código até o próximo `*/` — o mapa saía sem as navegações da biblioteca. Hoje é um leitor de caracteres que respeita aspas.
+
+### Padrão da Apple (21/12/2026 — build 15)
+
+Pedido do dono: *«está muito feio, faça seguir o padrão de desenvolvimento da Apple»*. Só a camada visual mudou; áudio, voz, download, timer, podcast e IA são os mesmos (todos os testes de regressão da web passam de novo).
+
+| Peça | O que é | Arquivo |
+|---|---|---|
+| Tema | Cores do **sistema** da Apple: fundo agrupado `#F2F2F7`/`#000`, célula `#FFF`/`#1C1C1E`, rótulo secundário `#6C6C70` (contraste aumentado). Os nomes antigos (`ink`, `slate`, `cloud`…) continuam, mapeados | `src/lib/theme.ts` |
+| Símbolos | **SF Symbols** no iPhone (`expo-symbols`); na web, desenho SVG próprio por nome. O nome é tipado — nome que não existe não compila | `src/components/Simbolo.tsx` |
+| Kit | `BotaoVidro` (círculo de vidro) · `Botao` (cápsula: preenchido/tingido/cinza/texto) · `Secao`+`Celula` (lista agrupada, ícone em quadradinho colorido) · `Segmentado` (o controle **nativo**) · `BarraTopo` (título pequeno + desfoque surgem ao rolar) · `TituloGrande` · `Capa` (sem capa, gradiente pelo título) | `src/components/ios.tsx` |
+| Abas | **Biblioteca · Ajustes** numa cápsula de vidro + **Buscar** num círculo à parte (iOS 26). O botão flutuante `MenuBolha` saiu. «Sair» só nos Ajustes | `src/components/BarraAbas.tsx`, `app/(abas)/_layout.tsx` |
+| Folhas | Flutuam com margem e canto de 36, puxador, ✕ num círculo de 30 com alvo de 44. `fundo="agrupado"` para menus em lista | `src/components/Folha.tsx` |
+| Biblioteca | Grade de capas, cartão «Continuar» com barra, `…` em cada livro; opções em **ActionSheetIOS**; o título também abre o livro | `app/(abas)/index.tsx` |
+| Leitor / IA | Barra com `BotaoVidro`, Páginas\|Texto e as abas da IA no segmentado nativo, quiz com ✓/✗ do sistema | `app/reader/[id].tsx`, `app/ia/[id].tsx` |
+| Player | Cápsula que segue o tema; «Tocando agora» com capa em retrato e Velocidade · Voz · Timer embaixo | `src/components/PlayerBar.tsx` |
+
+- 🚨 **Reabrir o MESMO livro com o áudio tocando parava a leitura no fim do trecho** (defeito antigo, achado na revisão do build 14). O leitor guardava «qual trecho está no player» numa ref, que morre no desmonte: o leitor novo achava o player vazio, o avanço via `nextIdx = 0` e parava — e «Pausar» recarregava o trecho e seguia tocando. Hoje o trecho fica marcado **fora da árvore** (`marcarLivroNoPlayer` em `player.ts`) e o leitor novo o **adota** (`trechoAdotavel`) só se a faixa ativa for a mesma URL; todo lugar que larga o trecho chama `esquecerTrecho()`. As marcas palavra → tempo vêm da voz **com que o trecho foi carregado**, e a **velocidade** também vem do player (`taxaAtual()`; o `getRate` do AVPlayer diz 0 quando pausado) — sem isso o leitor reaberto mostrava 1× com o áudio a 1,5× e o trecho seguinte carregava em 1×. O leitor também **ouve** as marcações (`ouvirLivroNoPlayer`): o avanço do leitor já desmontado pode terminar de carregar o trecho seguinte depois da adoção. Teste: `teste_reabrir.js` (10/10; com a adoção desligada falha em «avança para o 1», sem a velocidade falha em «continua 1,5×»).
+- 🚨 **Na web, um glifo depois de um vidro `position:absolute` some** (pinta por baixo). O símbolo do `BotaoVidro` vai numa `View` própria. No iPhone não acontece — por isso só a prova na web pega.
+- 🚨 **O desfoque animado da `BarraTopo` só existe no iOS**: na web o `animatedProps` não chega ao `BlurView`, e a barra nascia desfocada com a rolagem em 0. Fora do iOS é um véu de cor.
+- 🚨 **`expo-symbols` e o segmentado são módulos NATIVOS novos**: JS novo sobre binário velho (OTA, dev-client antigo) quebra — `SymbolModule` é exigido no import. Precisa de build nativo.
+- As abas anunciam papel `tab` e `selected` ao VoiceOver (`Toque` ganhou `papel`/`selecionado`); a aba Buscar não remonta, então o foco no campo vem de `useFocusEffect` (só com o campo vazio).
+- 🚨 **O segmentado nativo não aceita rótulo por segmento**: o leitor de tela lê o texto do segmento («Este capítulo»). Testes procuram `text="…"`, não `aria-label`.
+- 🚨 `validar_fluxo.py` tira o grupo `(abas)/` da rota (`app/(abas)/buscar.tsx` é `/buscar`); `auditar.py` trata como botão todo estilo com «fechar» no nome — o círculo desenhado de 30 se chama `circuloDoX`, o alvo é `fecharAlvo` (44).
+- Testes da web atualizados para os nomes novos (`*_v2.js`): o botão do mini player agora diz capítulo e página antes de «Abrir Tocando agora» (seletor `*=`), play/pausa por `aria-label="Tocar"/"Pausar"` (o desenho do ícone mudou), cartão de erro mostra a frase do servidor + «Não deu certo».
 
 ## Arquitetura
 

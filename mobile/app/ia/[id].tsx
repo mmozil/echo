@@ -9,16 +9,21 @@
 //    perde nada, o resultado fica guardado no servidor.
 // 🚨 O podcast toca pelo MESMO player do livro. Sair desta tela para o
 //    podcast, e o leitor recarrega o livro no ponto em que estava.
+//
+// 21/12/2026 — desenho do iOS: as abas sublinhadas (padrão da web) viraram o
+// controle segmentado NATIVO; o escopo é um segundo segmentado, como a barra
+// de escopo da busca do iOS; os «links» sublinhados viraram botões em
+// cápsula; e o quiz é uma lista agrupada com o ✓ verde e o ✕ vermelho do
+// sistema no lugar das caixas de borda colorida.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { State, usePlaybackState, useProgress } from 'react-native-track-player';
-import Svg, { Path } from 'react-native-svg';
 import {
   iaStatus, iaLer, iaGerar, iaPerguntar, podcastUrl, authHeaders, coverUrl, fraseDoErro,
   type TipoIa, type ResultadoIa, type PerguntaQuiz, type RespostaIa,
@@ -26,8 +31,9 @@ import {
 import {
   tocarAvulso, tocandoAvulso, pararAvulso, avulsoAtual, avulsoNaFila, play as tpPlay, pause as tpPause, seekTo as tpSeek,
 } from '@/lib/player';
-import { tipo, espaco, raio, perigo, sucesso, useTema, useAcento, type Paleta } from '@/lib/theme';
+import { tipo, espaco, raio, perigo, useTema, useAcento, useSistema, type Paleta } from '@/lib/theme';
 import { Toque } from '@/components/Toque';
+import { BotaoVidro, Botao, Segmentado, Secao, Celula, Simbolo, type NomeSimbolo } from '@/components/ios';
 
 type Aba = 'resumo' | 'perguntar' | 'quiz' | 'podcast';
 const ABAS: Array<{ id: Aba; rotulo: string }> = [
@@ -43,6 +49,17 @@ const NOME_DO_GERAR: Record<TipoIa, string> = {
   podcast: 'Gerar o podcast',
 };
 
+// O símbolo que abre o estado vazio de cada uso — diz o que vai nascer ali.
+const SIMBOLO_DO_TIPO: Record<TipoIa, NomeSimbolo> = {
+  resumo: 'doc.text',
+  quiz: 'checklist',
+  podcast: 'headphones',
+};
+
+// Texto e símbolo sobre o preenchimento do acento: branco nos dois modos,
+// como o rótulo de um botão preenchido do iOS (o original já usava 'white').
+const SOBRE_ACENTO = 'white';
+
 const minutos = (ms?: number) => {
   if (!ms) return '';
   const m = Math.round(ms / 60000);
@@ -53,6 +70,7 @@ export default function Ia() {
   const c = useTema();
   const ac = useAcento();
   const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const ins = useSafeAreaInsets();
   const { id, titulo, capitulo, ini, fim } = useLocalSearchParams<{
     id: string; titulo?: string; capitulo?: string; ini?: string; fim?: string;
   }>();
@@ -69,23 +87,23 @@ export default function Ia() {
   useEffect(() => () => { if (tocandoAvulso()) pararAvulso().catch(() => {}); }, []);
 
   return (
-    <SafeAreaView style={estilos.tela} edges={['top', 'left', 'right']}>
+    <View style={[estilos.tela, { paddingTop: ins.top }]}>
+      {/* Barra no desenho do iOS 26: voltar em vidro, título no meio. Os
+          dois lados com a mesma largura, para o título ficar no centro. */}
       <View style={estilos.topo}>
-        <Toque rotulo="Voltar para o livro" onPress={() => router.back()} style={estilos.voltar}>
-          <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke={c.ink}
-            strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-            <Path d="M15 5l-7 7 7 7" />
-          </Svg>
-        </Toque>
+        <View style={estilos.topoLado}>
+          <BotaoVidro simbolo="chevron.left" rotulo="Voltar para o livro" onPress={() => router.back()} />
+        </View>
         <View style={estilos.topoCentro}>
-          <Text style={estilos.topoTitulo} numberOfLines={1}>Inteligência artificial</Text>
+          <Text style={estilos.topoTitulo} numberOfLines={1} accessibilityRole="header">Inteligência artificial</Text>
           {titulo ? <Text style={estilos.topoSub} numberOfLines={1}>{titulo}</Text> : null}
         </View>
-        <View style={estilos.voltar} />
+        <View style={estilos.topoLado} />
       </View>
 
       {status && !status.ligada ? (
         <View style={estilos.desligada}>
+          <Simbolo nome="sparkles" tamanho={28} cor={c.rotulo3} />
           <Text style={estilos.desligadaTitulo}>A IA ainda não está ligada</Text>
           <Text style={estilos.desligadaTexto}>
             Resumo, perguntas, quiz e podcast funcionam assim que a chave da IA for configurada no
@@ -94,30 +112,24 @@ export default function Ia() {
         </View>
       ) : (
         <>
-          {temCapitulo ? (
-            <View style={estilos.segmentado}>
-              {[false, true].map((cap) => (
-                <Toque key={String(cap)} rotulo={cap ? `Só o capítulo ${capitulo}` : 'O livro inteiro'}
-                  onPress={() => setNoCapitulo(cap)} alvoMinimo={false} escala={0.98}
-                  style={[estilos.segmento, noCapitulo === cap && estilos.segmentoAtivo]}>
-                  <Text numberOfLines={1} style={[estilos.segmentoTexto, noCapitulo === cap && estilos.segmentoTextoAtivo]}>
-                    {cap ? 'Este capítulo' : 'Livro inteiro'}
-                  </Text>
-                </Toque>
-              ))}
-            </View>
-          ) : null}
-          {noCapitulo && temCapitulo ? (
-            <Text style={estilos.escopo} numberOfLines={1}>{capitulo} · páginas {ini} a {fim}</Text>
-          ) : null}
-
-          <View style={estilos.abas} accessibilityRole="tablist">
-            {ABAS.map((a) => (
-              <Toque key={a.id} rotulo={a.rotulo} onPress={() => setAba(a.id)} alvoMinimo={false} escala={0.98}
-                style={[estilos.aba, aba === a.id && estilos.abaAtiva]}>
-                <Text style={[estilos.abaTexto, aba === a.id && estilos.abaTextoAtiva]}>{a.rotulo}</Text>
-              </Toque>
-            ))}
+          <View style={estilos.controles}>
+            <Segmentado
+              valores={ABAS.map(a => a.rotulo)}
+              indice={Math.max(0, ABAS.findIndex(a => a.id === aba))}
+              aoMudar={(i) => setAba(ABAS[i].id)}
+            />
+            {/* Escopo: a «barra de escopo» do iOS — um segundo segmentado,
+                logo abaixo do que ele filtra. */}
+            {temCapitulo ? (
+              <Segmentado
+                valores={['Livro inteiro', 'Este capítulo']}
+                indice={noCapitulo ? 1 : 0}
+                aoMudar={(i) => setNoCapitulo(i === 1)}
+              />
+            ) : null}
+            {noCapitulo && temCapitulo ? (
+              <Text style={estilos.escopo} numberOfLines={1}>{capitulo} · páginas {ini} a {fim}</Text>
+            ) : null}
           </View>
 
           {aba === 'perguntar' ? (
@@ -127,7 +139,7 @@ export default function Ia() {
           )}
         </>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -167,10 +179,11 @@ function Gerado({ docId, tipoIa, escopo, tituloLivro }: {
     ]);
   }
 
-  if (isLoading) return <View style={estilos.centro}><ActivityIndicator color={c.slate} /></View>;
+  if (isLoading) return <View style={estilos.centro}><ActivityIndicator color={c.rotulo3} /></View>;
   if (error) {
     return (
       <View style={estilos.centro}>
+        <Simbolo nome="exclamationmark.triangle.fill" tamanho={36} cor={c.rotulo3} />
         <Text style={estilos.aviso}>{fraseDoErro(error)}</Text>
       </View>
     );
@@ -180,6 +193,8 @@ function Gerado({ docId, tipoIa, escopo, tituloLivro }: {
   if (st === 'vazio' || st === 'erro') {
     return (
       <View style={estilos.centro}>
+        <Simbolo nome={st === 'erro' ? 'exclamationmark.triangle.fill' : SIMBOLO_DO_TIPO[tipoIa]}
+          tamanho={44} cor={st === 'erro' ? perigo : c.rotulo3} />
         {st === 'erro' ? <Text style={[estilos.aviso, { color: perigo }]}>{data?.erro || 'Não deu certo.'}</Text> : (
           <Text style={estilos.aviso}>
             {tipoIa === 'resumo' ? 'A ideia central e os pontos principais, com as páginas.'
@@ -187,11 +202,13 @@ function Gerado({ docId, tipoIa, escopo, tituloLivro }: {
               : 'Duas vozes conversando sobre o livro, como um programa de rádio.'}
           </Text>
         )}
-        <Toque rotulo={st === 'erro' ? 'Tentar de novo' : NOME_DO_GERAR[tipoIa]} onPress={() => gerar(st === 'erro')}
-          disabled={pedindo} style={estilos.botaoForte}>
-          {pedindo ? <ActivityIndicator color="white" />
-            : <Text style={estilos.botaoForteTexto}>{st === 'erro' ? 'Tentar de novo' : NOME_DO_GERAR[tipoIa]}</Text>}
-        </Toque>
+        <Botao
+          titulo={st === 'erro' ? 'Tentar de novo' : NOME_DO_GERAR[tipoIa]}
+          icone={st === 'erro' ? 'arrow.clockwise' : 'sparkles'}
+          onPress={() => gerar(st === 'erro')}
+          carregando={pedindo}
+          cheio
+        />
       </View>
     );
   }
@@ -210,12 +227,13 @@ function Gerado({ docId, tipoIa, escopo, tituloLivro }: {
 
   return (
     <ScrollView contentContainerStyle={estilos.conteudo} showsVerticalScrollIndicator={false}>
-      {tipoIa === 'resumo' ? <Markdown texto={data?.texto || ''} /> : null}
+      {tipoIa === 'resumo' ? (
+        <View style={estilos.cartao}><Markdown texto={data?.texto || ''} /></View>
+      ) : null}
       {tipoIa === 'quiz' ? <Quiz perguntas={data?.perguntas || []} /> : null}
       {tipoIa === 'podcast' ? <Podcast docId={docId} escopo={escopo} dados={data!} tituloLivro={tituloLivro} /> : null}
-      <Toque rotulo="Gerar de novo" onPress={refazer} disabled={pedindo} style={estilos.botaoLeve} alvoMinimo={false}>
-        <Text style={estilos.botaoLeveTexto}>Gerar de novo</Text>
-      </Toque>
+      <Botao titulo="Gerar de novo" variante="cinza" tamanho="medio" icone="arrow.clockwise"
+        onPress={refazer} desabilitado={pedindo} />
     </ScrollView>
   );
 }
@@ -230,11 +248,11 @@ function Markdown({ texto }: { texto: string }) {
   const inline = (t: string, k: string) =>
     t.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
       p.startsWith('**') && p.endsWith('**')
-        ? <Text key={`${k}-${i}`} style={{ fontWeight: '700' }}>{p.slice(2, -2)}</Text>
+        ? <Text key={`${k}-${i}`} style={estilos.negrito}>{p.slice(2, -2)}</Text>
         : p.replace(/(^|\s)\*([^*]+)\*/g, '$1$2'));
 
   return (
-    <View style={{ gap: espaco.pequeno }}>
+    <View style={estilos.md}>
       {linhas.map((l, i) => {
         const t = l.trim();
         if (!t) return null;
@@ -257,42 +275,51 @@ function Markdown({ texto }: { texto: string }) {
 }
 
 // ── Quiz: toca a opção, vê se acertou, a explicação e a página ──
+// Cada pergunta é um grupo da lista do iOS; respondida, a certa ganha o ✓
+// verde e a escolhida errada o ✕ vermelho — e a explicação vira o rodapé.
 function Quiz({ perguntas }: { perguntas: PerguntaQuiz[] }) {
   const c = useTema();
   const ac = useAcento();
+  const sis = useSistema();
   const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
   const [respostas, setRespostas] = useState<Record<number, number>>({});
   const feitas = Object.keys(respostas).length;
   const acertos = perguntas.filter((p, i) => respostas[i] === p.correta).length;
 
   return (
-    <View style={{ gap: espaco.ar }}>
+    <View>
       {perguntas.map((p, i) => {
         const r = respostas[i];
         const respondida = r !== undefined;
         return (
-          <View key={i} style={{ gap: espaco.pequeno }}>
+          <View key={i}>
             <Text style={estilos.quizPergunta}>{i + 1}. {p.pergunta}</Text>
-            {p.opcoes.map((o, j) => {
-              const certa = j === p.correta;
-              const escolhida = r === j;
-              return (
-                <Toque key={j}
-                  rotulo={`${o}${respondida ? (certa ? ', resposta certa' : escolhida ? ', sua escolha, errada' : '') : ''}`}
-                  onPress={() => !respondida && setRespostas(prev => ({ ...prev, [i]: j }))}
-                  disabled={respondida} alvoMinimo={false} escala={0.98}
-                  style={[estilos.opcao,
-                    respondida && certa && estilos.opcaoCerta,
-                    respondida && escolhida && !certa && estilos.opcaoErrada]}>
-                  <Text style={estilos.opcaoTexto}>{o}</Text>
-                </Toque>
-              );
-            })}
-            {respondida ? (
-              <Text style={estilos.explicacao}>
-                {r === p.correta ? 'Certo. ' : 'Não é essa. '}{p.explicacao}{p.pagina ? ` (pág. ${p.pagina})` : ''}
-              </Text>
-            ) : null}
+            <Secao
+              estilo={estilos.quizGrupo}
+              rodape={respondida
+                ? `${r === p.correta ? 'Certo. ' : 'Não é essa. '}${p.explicacao}${p.pagina ? ` (pág. ${p.pagina})` : ''}`
+                : undefined}
+            >
+              {p.opcoes.map((o, j) => {
+                const certa = j === p.correta;
+                const escolhida = r === j;
+                return (
+                  <Celula
+                    key={j}
+                    titulo={o}
+                    linhasTitulo={4}
+                    rotulo={`${o}${respondida ? (certa ? ', resposta certa' : escolhida ? ', sua escolha, errada' : '') : ''}`}
+                    onPress={() => !respondida && setRespostas(prev => ({ ...prev, [i]: j }))}
+                    direita={
+                      respondida && certa ? <Simbolo nome="checkmark.circle.fill" tamanho={22} cor={sis.verde} />
+                        : respondida && escolhida ? <Simbolo nome="xmark.circle.fill" tamanho={22} cor={sis.vermelho} />
+                        : !respondida ? <Simbolo nome="circle" tamanho={22} cor={c.seta} />
+                        : null
+                    }
+                  />
+                );
+              })}
+            </Secao>
           </View>
         );
       })}
@@ -300,9 +327,8 @@ function Quiz({ perguntas }: { perguntas: PerguntaQuiz[] }) {
         <Text style={estilos.placar}>Você acertou {acertos} de {perguntas.length}.</Text>
       ) : null}
       {feitas ? (
-        <Toque rotulo="Responder de novo" onPress={() => setRespostas({})} style={estilos.botaoLeve} alvoMinimo={false}>
-          <Text style={estilos.botaoLeveTexto}>Responder de novo</Text>
-        </Toque>
+        <Botao titulo="Responder de novo" variante="tingido" tamanho="medio" icone="arrow.clockwise"
+          onPress={() => setRespostas({})} estilo={estilos.quizRefazer} />
       ) : null}
     </View>
   );
@@ -348,20 +374,32 @@ function Podcast({ docId, escopo, dados, tituloLivro }: {
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
   return (
-    <View style={{ gap: espaco.medio }}>
-      <Text style={estilos.mdTitulo}>{dados.titulo || 'Podcast'}</Text>
-      {dados.duracao_ms ? <Text style={estilos.avisoPequeno}>{minutos(dados.duracao_ms)} · Francisca e Antônio</Text> : null}
-      <Toque rotulo={tocando ? 'Pausar o podcast' : 'Ouvir o podcast'} onPress={ouvir} style={estilos.botaoForte}>
-        <Text style={estilos.botaoForteTexto}>
-          {tocando ? 'Pausar' : carregado ? 'Continuar' : 'Ouvir'}
-          {carregado && progresso.duration > 0 ? `  ${fmt(progresso.position)} / ${fmt(progresso.duration)}` : ''}
-        </Text>
-      </Toque>
-      <Text style={estilos.avisoPequeno}>Ao voltar para o livro, a leitura continua de onde parou.</Text>
-      <View style={{ gap: espaco.pequeno, marginTop: espaco.pequeno }}>
+    <View style={estilos.podcast}>
+      <View style={estilos.cartao}>
+        <View style={estilos.podcastCabeca}>
+          <View style={[estilos.podcastIcone, { backgroundColor: ac }]}>
+            <Simbolo nome="headphones" tamanho={22} cor={SOBRE_ACENTO} peso="semibold" />
+          </View>
+          <View style={estilos.podcastTextos}>
+            <Text style={estilos.podcastTitulo} numberOfLines={3}>{dados.titulo || 'Podcast'}</Text>
+            {dados.duracao_ms ? (
+              <Text style={estilos.avisoPequeno}>{minutos(dados.duracao_ms)} · Francisca e Antônio</Text>
+            ) : null}
+          </View>
+        </View>
+        <Botao
+          titulo={`${tocando ? 'Pausar' : carregado ? 'Continuar' : 'Ouvir'}${carregado && progresso.duration > 0 ? `  ${fmt(progresso.position)} / ${fmt(progresso.duration)}` : ''}`}
+          rotulo={tocando ? 'Pausar o podcast' : 'Ouvir o podcast'}
+          icone={tocando ? 'pause.fill' : 'play.fill'}
+          onPress={ouvir}
+          cheio
+        />
+        <Text style={estilos.avisoPequeno}>Ao voltar para o livro, a leitura continua de onde parou.</Text>
+      </View>
+      <View style={estilos.cartao}>
         {(dados.falas || []).map((f, i) => (
           <Text key={i} selectable style={estilos.mdTexto}>
-            <Text style={{ fontWeight: '700' }}>{f.quem === 'A' ? 'Francisca' : 'Antônio'}: </Text>{f.texto}
+            <Text style={estilos.negrito}>{f.quem === 'A' ? 'Francisca' : 'Antônio'}: </Text>{f.texto}
           </Text>
         ))}
       </View>
@@ -399,18 +437,23 @@ function Perguntar({ docId, escopo }: { docId: string; escopo: string }) {
     }
   }
 
+  const podeEnviar = !!pergunta.trim() && !esperando;
+
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <KeyboardAvoidingView style={estilos.preenche} behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
       <ScrollView ref={rolagem} contentContainerStyle={estilos.conteudo}
         onContentSizeChange={() => rolagem.current?.scrollToEnd({ animated: true })}>
         {!conversa.length ? (
-          <Text style={estilos.aviso}>
-            Pergunte qualquer coisa sobre o livro. A resposta vem do texto, com as páginas de onde saiu.
-          </Text>
+          <View style={estilos.perguntarVazio}>
+            <Simbolo nome="questionmark.bubble" tamanho={44} cor={c.rotulo3} />
+            <Text style={estilos.aviso}>
+              Pergunte qualquer coisa sobre o livro. A resposta vem do texto, com as páginas de onde saiu.
+            </Text>
+          </View>
         ) : null}
         {conversa.map((x, i) => (
-          <View key={i} style={{ gap: espaco.pequeno }}>
+          <View key={i} style={estilos.troca}>
             <View style={estilos.balaoEu}><Text style={estilos.balaoEuTexto}>{x.pergunta}</Text></View>
             {x.resposta ? (
               <View style={estilos.balaoIa}>
@@ -424,27 +467,26 @@ function Perguntar({ docId, escopo }: { docId: string; escopo: string }) {
                 ) : null}
               </View>
             ) : (
-              <View style={estilos.balaoIa}><ActivityIndicator color={c.slate} /></View>
+              <View style={estilos.balaoIa}><ActivityIndicator color={c.rotulo3} /></View>
             )}
           </View>
         ))}
       </ScrollView>
+      {/* Campo no desenho do iMessage: cápsula cinza, e a seta de enviar no
+          círculo do acento, apagada enquanto não há o que mandar. */}
       <View style={estilos.entrada}>
         <TextInput
           value={pergunta}
           onChangeText={setPergunta}
           placeholder="Sua pergunta"
-          placeholderTextColor={c.mist}
+          placeholderTextColor={c.rotulo3}
           multiline
           style={estilos.campo}
           accessibilityLabel="Sua pergunta sobre o livro"
         />
-        <Toque rotulo="Enviar a pergunta" onPress={enviar} disabled={!pergunta.trim() || esperando}
-          style={[estilos.enviar, (!pergunta.trim() || esperando) && { opacity: 0.4 }]}>
-          <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="white"
-            strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
-            <Path d="M12 19V5M5 12l7-7 7 7" />
-          </Svg>
+        <Toque rotulo="Enviar a pergunta" onPress={enviar} disabled={!podeEnviar} escala={0.88} vibrar
+          style={estilos.enviar}>
+          <Simbolo nome="arrow.up.circle.fill" tamanho={32} cor={podeEnviar ? ac : c.rotulo3} />
         </Toque>
       </View>
     </KeyboardAvoidingView>
@@ -452,83 +494,77 @@ function Perguntar({ docId, escopo }: { docId: string; escopo: string }) {
 }
 
 const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
-  tela: { flex: 1, backgroundColor: c.snow },
+  tela: { flex: 1, backgroundColor: c.fundo },
+  preenche: { flex: 1 },
   topo: {
     flexDirection: 'row', alignItems: 'center', gap: espaco.pequeno,
-    paddingHorizontal: espaco.pequeno, paddingVertical: espaco.micro,
+    paddingHorizontal: espaco.padrao, paddingVertical: espaco.micro,
   },
-  voltar: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  topoLado: { width: 44 },
   topoCentro: { flex: 1, minWidth: 0, alignItems: 'center' },
-  topoTitulo: { ...tipo.destaque, color: c.ink },
-  topoSub: { ...tipo.legenda, color: c.slate, marginTop: 1 },
+  topoTitulo: { ...tipo.destaque, color: c.rotulo },
+  topoSub: { ...tipo.legenda, color: c.rotulo2, marginTop: 1 },
 
-  desligada: { margin: espaco.padrao, padding: espaco.padrao, borderRadius: raio.medio, backgroundColor: c.white, gap: espaco.pequeno },
-  desligadaTitulo: { ...tipo.destaque, color: c.ink },
-  desligadaTexto: { ...tipo.subtitulo, color: c.slate },
+  desligada: {
+    margin: espaco.padrao, padding: espaco.ar, borderRadius: raio.cartao,
+    backgroundColor: c.celula, gap: espaco.pequeno, alignItems: 'center',
+  },
+  desligadaTitulo: { ...tipo.destaque, color: c.rotulo, textAlign: 'center' },
+  desligadaTexto: { ...tipo.subtitulo, color: c.rotulo2, textAlign: 'center' },
 
-  segmentado: {
-    flexDirection: 'row', marginHorizontal: espaco.padrao, marginBottom: espaco.pequeno,
-    backgroundColor: c.cloud, borderRadius: raio.pequeno, padding: 2, gap: 2,
-  },
-  segmento: { flex: 1, minHeight: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  segmentoAtivo: {
-    backgroundColor: c.white,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 3, elevation: 2,
-  },
-  segmentoTexto: { ...tipo.subtitulo, fontWeight: '600', color: c.slate },
-  segmentoTextoAtivo: { color: c.ink },
-  escopo: { ...tipo.legenda, color: c.slate, textAlign: 'center', marginBottom: espaco.pequeno, paddingHorizontal: espaco.padrao },
-
-  abas: {
-    flexDirection: 'row', marginHorizontal: espaco.padrao, borderBottomWidth: 1, borderBottomColor: c.border,
-  },
-  aba: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  abaAtiva: { borderBottomColor: ac },
-  abaTexto: { ...tipo.subtitulo, color: c.slate },
-  abaTextoAtiva: { color: c.ink, fontWeight: '600' },
+  controles: { paddingHorizontal: espaco.padrao, paddingTop: espaco.pequeno, paddingBottom: espaco.medio, gap: espaco.pequeno },
+  escopo: { ...tipo.nota, color: c.rotulo2, textAlign: 'center' },
 
   centro: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: espaco.secao, gap: espaco.padrao },
-  aviso: { ...tipo.chamada, color: c.slate, textAlign: 'center' },
-  avisoPequeno: { ...tipo.nota, color: c.slate },
+  aviso: { ...tipo.subtitulo, color: c.rotulo2, textAlign: 'center' },
+  avisoPequeno: { ...tipo.nota, color: c.rotulo2 },
   conteudo: { padding: espaco.padrao, paddingBottom: espaco.heroi, gap: espaco.padrao },
 
-  botaoForte: {
-    minHeight: 48, paddingHorizontal: espaco.ar, borderRadius: raio.medio, backgroundColor: ac,
-    alignItems: 'center', justifyContent: 'center', alignSelf: 'stretch',
-  },
-  botaoForteTexto: { ...tipo.destaque, color: 'white' },
-  botaoLeve: { alignSelf: 'center', minHeight: 44, paddingHorizontal: espaco.padrao, justifyContent: 'center' },
-  botaoLeveTexto: { ...tipo.subtitulo, color: c.slate, textDecorationLine: 'underline' },
+  // Cartão branco sobre o cinza: o resumo, o podcast e o roteiro.
+  cartao: { backgroundColor: c.celula, borderRadius: raio.cartao, padding: espaco.padrao, gap: espaco.medio },
 
-  mdTitulo: { ...tipo.titulo3, color: c.ink, marginTop: espaco.pequeno },
-  mdTexto: { ...tipo.chamada, color: c.charcoal, flex: 1 },
+  md: { gap: espaco.pequeno },
+  negrito: { fontWeight: '700' },
+  mdTitulo: { ...tipo.titulo3, color: c.rotulo, marginTop: espaco.pequeno },
+  mdTexto: { ...tipo.chamada, color: c.rotulo, flex: 1 },
   mdItem: { flexDirection: 'row', gap: espaco.pequeno },
-  mdMarca: { ...tipo.chamada, color: c.slate, minWidth: 16 },
+  mdMarca: { ...tipo.chamada, color: c.rotulo2, minWidth: 16 },
 
-  quizPergunta: { ...tipo.destaque, color: c.ink },
-  opcao: {
-    minHeight: 44, paddingHorizontal: espaco.padrao, paddingVertical: espaco.medio,
-    borderRadius: raio.pequeno, borderWidth: 1, borderColor: c.border, backgroundColor: c.white, justifyContent: 'center',
+  quizPergunta: {
+    ...tipo.destaque, color: c.rotulo,
+    paddingHorizontal: espaco.micro, marginBottom: espaco.pequeno,
   },
-  opcaoCerta: { borderColor: sucesso, backgroundColor: 'rgba(48,164,108,0.12)' },
-  opcaoErrada: { borderColor: perigo, backgroundColor: 'rgba(229,72,77,0.10)' },
-  opcaoTexto: { ...tipo.chamada, color: c.ink },
-  explicacao: { ...tipo.nota, color: c.slate },
-  placar: { ...tipo.destaque, color: c.ink, textAlign: 'center' },
+  quizGrupo: { marginBottom: espaco.ar },
+  quizRefazer: { marginTop: espaco.medio },
+  placar: { ...tipo.titulo3, color: c.rotulo, textAlign: 'center' },
 
-  balaoEu: { alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: ac, borderRadius: raio.medio, paddingHorizontal: espaco.medio, paddingVertical: espaco.pequeno },
-  balaoEuTexto: { ...tipo.chamada, color: 'white' },
-  balaoIa: { alignSelf: 'stretch', backgroundColor: c.white, borderRadius: raio.medio, padding: espaco.medio, gap: espaco.pequeno },
+  podcast: { gap: espaco.padrao },
+  podcastCabeca: { flexDirection: 'row', alignItems: 'center', gap: espaco.medio },
+  podcastIcone: { width: 48, height: 48, borderRadius: raio.medio, alignItems: 'center', justifyContent: 'center' },
+  podcastTextos: { flex: 1, minWidth: 0, gap: 2 },
+  podcastTitulo: { ...tipo.destaque, color: c.rotulo },
+
+  perguntarVazio: { alignItems: 'center', gap: espaco.medio, paddingTop: espaco.secao, paddingHorizontal: espaco.padrao },
+  troca: { gap: espaco.pequeno },
+  balaoEu: {
+    alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: ac, borderRadius: raio.grande,
+    paddingHorizontal: espaco.padrao, paddingVertical: espaco.pequeno,
+  },
+  balaoEuTexto: { ...tipo.corpo, color: SOBRE_ACENTO },
+  balaoIa: {
+    alignSelf: 'stretch', backgroundColor: c.celula, borderRadius: raio.grande,
+    padding: espaco.medio, gap: espaco.pequeno,
+  },
 
   entrada: {
-    flexDirection: 'row', alignItems: 'flex-end', gap: espaco.pequeno,
-    paddingHorizontal: espaco.padrao, paddingTop: espaco.pequeno, paddingBottom: espaco.ar,
-    borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.snow,
+    flexDirection: 'row', alignItems: 'flex-end', gap: espaco.micro,
+    paddingLeft: espaco.padrao, paddingRight: espaco.pequeno, paddingTop: espaco.pequeno, paddingBottom: espaco.ar,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.separador, backgroundColor: c.fundo,
   },
   campo: {
-    flex: 1, ...tipo.chamada, color: c.ink, maxHeight: 120, minHeight: 44,
-    backgroundColor: c.white, borderRadius: raio.medio, borderWidth: 1, borderColor: c.border,
-    paddingHorizontal: espaco.medio, paddingTop: espaco.medio, paddingBottom: espaco.medio,
+    flex: 1, ...tipo.corpo, color: c.rotulo, maxHeight: 120, minHeight: 40,
+    backgroundColor: c.preench, borderRadius: raio.grande,
+    paddingHorizontal: espaco.padrao, paddingTop: 9, paddingBottom: 9,
   },
-  enviar: { width: 44, height: 44, borderRadius: 22, backgroundColor: ac, alignItems: 'center', justifyContent: 'center' },
+  enviar: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

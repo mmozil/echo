@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useCallback, useMemo, memo } from 'react';
 import {
   View, Text, Pressable, ActivityIndicator, FlatList, ScrollView,
-  Dimensions, Alert, Platform, StyleSheet, } from 'react-native';
+  Dimensions, Alert, Platform, StyleSheet, useColorScheme, } from 'react-native';
 import { Image } from 'expo-image';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import TrackPlayer, {
@@ -14,13 +15,14 @@ import TrackPlayer, {
 import Svg, { Path } from 'react-native-svg';
 import { Player } from '@/components/PlayerBar';
 import { Folha, LinhaFolha } from '@/components/Folha';
-import { Toque } from '@/components/Toque';
-import { tipo, espaco, raio, useTema, type Paleta } from '@/lib/theme';
+import { BotaoVidro, Botao, Segmentado, Secao, Celula, Simbolo } from '@/components/ios';
+import { tipo, espaco, raio, fonts, useTema, useSistema, type Paleta } from '@/lib/theme';
 import {
   ensurePlayerSetup, loadAndPlay, play as tpPlay, pause as tpPause,
   jumpBy, seekTo as tpSeek, setRate as tpSetRate, definirAvanco,
   tocandoAvulso, pararAvulso, posicaoAntesDoAvulso, limparPlayer,
   ligarTimer, ouvirTimer, timerAtual, pararSeFimDoCapitulo, timerVencido, type Timer,
+  marcarLivroNoPlayer, trechoAdotavel, ouvirLivroNoPlayer, taxaAtual,
 } from '@/lib/player';
 import {
   getDocument, getChunkAudio, getPageWords, getToc, saveProgress,
@@ -39,7 +41,6 @@ import {
   findBoundaryByWordSequence, findBoundaryByWordSequenceScored,
   buildWordTimingMap, type Word, type WordTimingMap,
 } from '@/lib/highlight';
-import { colors, fonts } from '@/lib/theme';
 
 const SCREEN_W = Dimensions.get('window').width;
 const PAGE_RATIO = 0.71;
@@ -69,6 +70,11 @@ export default function Reader() {
   const docId = String(id);
   const insets = useSafeAreaInsets();
   const bottomPad = PLAYER_H + insets.bottom + 16;
+  const sis = useSistema();
+  const escuro = useColorScheme() === 'dark';
+  // A barra de cima FLUTUA sobre as paginas (desfoque do iOS): a lista
+  // precisa saber a altura dela para a primeira pagina nao nascer escondida.
+  const [altCabecalho, setAltCabecalho] = useState(insets.top + 104);
 
   const qc = useQueryClient();
   // Sem rede, o livro BAIXADO abre do manifesto guardado no aparelho.
@@ -146,6 +152,9 @@ export default function Reader() {
   const posMs = progress.position * 1000;
 
   const soundChunkIdxRef = useRef(-1); // qual chunk está atualmente carregado
+  // «Nada deste livro no player»: zera a ref E a marca fora da árvore — senão
+  // um leitor reaberto adotaria um trecho que este aqui já largou.
+  const esquecerTrecho = () => { soundChunkIdxRef.current = -1; marcarLivroNoPlayer(null); };
   // Carga em voo e a última concluída: trocar a voz DURANTE uma carga tem de
   // herdar o alvo dela (trecho, ponto e se toca) — `posMs` vale 0 enquanto o
   // AVPlayer carrega, e `isLoadingAudio` não diz se a carga era para tocar.
@@ -196,7 +205,7 @@ export default function Reader() {
     if (tocandoAvulso()) {
       pararAvulso().catch(() => {});
       if (soundChunkIdxRef.current >= 0) retomarMsRef.current = posicaoAntesDoAvulso();
-      soundChunkIdxRef.current = -1;
+      esquecerTrecho();
     }
   }, []));
 
@@ -220,6 +229,39 @@ export default function Reader() {
       retomarMsRef.current = data.progress.position_ms || 0;
     }
   }, [data?.document?.id]);
+
+  // 🚨 Reabrir o MESMO livro com o áudio tocando (voltou à biblioteca e
+  //    entrou de novo): o leitor novo nascia achando o player vazio, e no fim
+  //    do trecho o avanço via «nada carregado» e a leitura parava. Adota o
+  //    trecho que está no player — só se a faixa ativa for a mesma que foi
+  //    marcada — e busca as marcas da voz com que ele foi carregado.
+  useEffect(() => {
+    if (!data) return;
+    let vivo = true;
+    const adotar = async (a: { idx: number; voz: string }) => {
+      soundChunkIdxRef.current = a.idx;
+      retomarMsRef.current = null;
+      setChunkIdx(a.idx);
+      setSpeed(taxaAtual());
+      try {
+        const local = await trechoLocal(docId, a.idx, a.voz);
+        const marcas = local ? local.marcas : (await getChunkAudio(docId, a.idx, a.voz)).boundaries;
+        if (vivo && soundChunkIdxRef.current === a.idx) setBoundaries(marcas);
+      } catch {}
+    };
+    trechoAdotavel(docId).then((a) => {
+      if (!vivo || !a || soundChunkIdxRef.current >= 0 || cargaEmVooRef.current) return;
+      adotar(a);
+    }).catch(() => {});
+    // Outro carregamento deste livro (o avanço de um leitor já desmontado)
+    // marcou um trecho que não é o desta tela: segue o player. A carga desta
+    // própria tela marca DEPOIS de pôr a ref no trecho, então não cai aqui.
+    const parar = ouvirLivroNoPlayer((m) => {
+      if (!vivo || m.docId !== docId || m.idx === soundChunkIdxRef.current || cargaEmVooRef.current) return;
+      adotar(m);
+    });
+    return () => { vivo = false; parar(); };
+  }, [data?.document?.id, docId]);
 
   // Pré-carrega palavras + mapa de timing das próximas páginas
   // O mapa palavra→offset_ms é o que dá precisão Speechify-level no click
@@ -312,8 +354,9 @@ export default function Reader() {
         await Promise.race([vozPronta.current, new Promise((ok) => setTimeout(ok, 1500))]);
       }
       // Baixado nesta voz? Toca do aparelho — com ou sem rede.
-      const local = await trechoLocal(docId, idx, voiceRef.current);
-      const audio = local ? null : await getChunkAudio(docId, idx, voiceRef.current);
+      const voz = voiceRef.current;
+      const local = await trechoLocal(docId, idx, voz);
+      const audio = local ? null : await getChunkAudio(docId, idx, voz);
       if (seq !== playSeqRef.current) return;
       setBoundaries(local ? local.marcas : audio!.boundaries);
 
@@ -322,9 +365,10 @@ export default function Reader() {
       const chapterName = cap >= 0 && toc ? toc[cap].title
         : chunk ? `Página ${chunk.page}` : `Trecho ${idx + 1}`;
 
+      const url = local ? local.uri : audioUrl(audio!.audio_url);
       await loadAndPlay(
         {
-          url: local ? local.uri : audioUrl(audio!.audio_url),
+          url,
           title: chapterName,
           artist: data.document.title,
           artwork: coverUrl(data.document.id).uri,
@@ -337,6 +381,7 @@ export default function Reader() {
 
       if (seq !== playSeqRef.current) return;
       soundChunkIdxRef.current = idx;
+      marcarLivroNoPlayer({ docId, idx, url, voz });
       ultimaCargaRef.current = { idx, ms: seekToMs, tocar };
       setChunkIdx(idx);
       saveProgress(docId, idx, seekToMs).catch(() => {});
@@ -367,6 +412,11 @@ export default function Reader() {
   useEffect(() => {
     if (!data) return;
     definirAvanco(async () => {
+      // Recém-reaberto, a adoção (assíncrona) pode ainda não ter chegado.
+      if (soundChunkIdxRef.current < 0 && !cargaEmVooRef.current) {
+        const a = await trechoAdotavel(docId);
+        if (a && soundChunkIdxRef.current < 0) soundChunkIdxRef.current = a.idx;
+      }
       const nextIdx = soundChunkIdxRef.current + 1;
       if (nextIdx <= 0) return;
       if (nextIdx >= data.chunks.length) {
@@ -376,7 +426,7 @@ export default function Reader() {
       // Timer «fim do capítulo»: o capítulo acabou → para AQUI, e o próximo
       // play começa no capítulo seguinte (não repete o fim do anterior).
       if (timerVencido() || await pararSeFimDoCapitulo(capituloDe(nextIdx - 1) !== capituloDe(nextIdx))) {
-        soundChunkIdxRef.current = -1;
+        esquecerTrecho();
         retomarMsRef.current = 0;
         setChunkIdx(nextIdx);
         saveProgress(docId, nextIdx, 0).catch(() => {});
@@ -406,7 +456,7 @@ export default function Reader() {
 
   const togglePlay = useCallback(async () => {
     if (soundChunkIdxRef.current < 0 || tocandoAvulso()) {
-      soundChunkIdxRef.current = -1;
+      esquecerTrecho();
       const ms = retomarMsRef.current ?? 0;
       retomarMsRef.current = null;
       await playChunk(chunkIdx, ms);
@@ -535,7 +585,7 @@ export default function Reader() {
   function opcoesDoMarcador(m: Marcador) {
     fecharEDepois(() => {
       Alert.alert(`Página ${m.pagina}`, m.nota || m.trecho, [
-        { text: 'Ouvir daqui', onPress: () => { soundChunkIdxRef.current = -1; playChunk(m.chunk_index, 0); } },
+        { text: 'Ouvir daqui', onPress: () => { esquecerTrecho(); playChunk(m.chunk_index, 0); } },
         ...(Platform.OS === 'ios' ? [{
           text: m.nota ? 'Editar a nota' : 'Escrever uma nota',
           onPress: () => depoisDeFechar(() => Alert.prompt('Nota', undefined, [
@@ -640,15 +690,16 @@ export default function Reader() {
       <View style={[styles.fill, styles.center]}>
         {erroDoLivro ? (
           <>
+            <Simbolo nome={semResposta(erroDoLivro) ? 'wifi.slash' : 'exclamationmark.triangle.fill'}
+              tamanho={44} cor={c.rotulo3} />
             <Text style={styles.erroTitulo}>Não consegui abrir este livro</Text>
             <Text style={styles.erroTexto}>
               {semResposta(erroDoLivro) ? 'Sem conexão, e ele não está baixado no iPhone.' : fraseDoErro(erroDoLivro)}
             </Text>
-            <Toque rotulo="Voltar para a biblioteca" onPress={() => router.back()} style={styles.erroBotao} alvoMinimo={false}>
-              <Text style={styles.erroBotaoTexto}>Voltar</Text>
-            </Toque>
+            <Botao titulo="Voltar" rotulo="Voltar para a biblioteca" variante="cinza" tamanho="medio"
+              icone="chevron.left" onPress={() => router.back()} estilo={styles.erroBotao} />
           </>
-        ) : <ActivityIndicator color={c.ink} />}
+        ) : <ActivityIndicator color={c.rotulo3} />}
       </View>
     );
   }
@@ -699,86 +750,18 @@ export default function Reader() {
     }
   };
 
+  const veuBarra = Platform.OS === 'ios' ? 'transparent' : (escuro ? 'rgba(0,0,0,0.86)' : 'rgba(242,242,247,0.9)');
+
   return (
-    <SafeAreaView style={styles.fill} edges={['top', 'left', 'right']}>
-      {/* Barra de navegacao: voltar · titulo · capitulos.
-          🚨 Antes: voltar era o TEXTO «‹» num alvo de ~38pt, o titulo tinha 14pt
-             (fora da escala) e «Capitulos» nao existia como botao — so' dava
-             para chegar tocando no texto do capitulo dentro da pilula, que
-             ninguem adivinha. «Ensure that each button clearly communicates
-             its purpose.» */}
-      <View style={styles.navBar}>
-        <Toque rotulo="Voltar para a biblioteca" onPress={() => router.back()} style={styles.navBotao}>
-          <Chevron />
-        </Toque>
-
-        <View style={styles.navCentro}>
-          <Text numberOfLines={1} style={styles.navTitulo}>{doc.title}</Text>
-          <Text numberOfLines={1} style={styles.navSub}>
-            {chapterName ? `${chapterName} · ` : ''}pág {currentPage} de {doc.total_pages}
-          </Text>
-        </View>
-
-        <Toque
-          rotulo="Capítulos"
-          dica={toc?.length ? `${toc.length} capítulos` : 'Este livro não tem índice'}
-          onPress={() => setTocOpen(true)}
-          disabled={!toc?.length}
-          style={styles.navBotao}
-        >
-          <IconeLista ativo={!!toc?.length} />
-        </Toque>
-
-        <Toque
-          rotulo="Mais opções"
-          dica="Marcadores, inteligência artificial, acrescentar páginas, baixar, renomear"
-          onPress={() => setMaisAberto(true)}
-          style={styles.navBotao}
-        >
-          <IconeMais />
-        </Toque>
-      </View>
-
-      {semRede || acrescentando ? (
-        <View style={styles.faixa} accessibilityLiveRegion="polite">
-          {acrescentando && !semRede ? <ActivityIndicator size="small" color={c.slate} /> : null}
-          <Text style={styles.faixaTexto} numberOfLines={2}>
-            {semRede
-              ? 'Sem conexão — tocando o que está baixado no iPhone.'
-              : `${doc.status_detalhe || 'Acrescentando páginas'}. O livro segue aberto.`}
-          </Text>
-        </View>
-      ) : null}
-
-      {/* Alternador de visao — controle segmentado, largura inteira.
-          🚨 Antes os dois botoes tinham ~21pt de altura e 11pt de fonte. */}
-      <View style={styles.segmentado}>
-        {(['pdf', 'text'] as const).map((m) => {
-          const ativo = viewMode === m;
-          return (
-            <Toque
-              key={m}
-              rotulo={m === 'pdf' ? 'Ver as páginas do PDF' : 'Ver só o texto'}
-              onPress={() => setViewMode(m)}
-              escala={0.98}
-              alvoMinimo={false}
-              style={[styles.segmentoBotao, ativo && styles.segmentoAtivo]}
-            >
-              <Text style={[styles.segmentoTexto, ativo && styles.segmentoTextoAtivo]}>
-                {m === 'pdf' ? 'Páginas' : 'Texto'}
-              </Text>
-            </Toque>
-          );
-        })}
-      </View>
-
+    <View style={styles.fill}>
       {viewMode === 'pdf' ? (
         <FlatList
           ref={flatRef}
           data={Array.from({ length: doc.total_pages }, (_, i) => i + 1)}
           keyExtractor={(p) => String(p)}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: bottomPad }}
+          style={styles.paginas}
+          contentContainerStyle={{ paddingTop: altCabecalho + espaco.pequeno, paddingBottom: bottomPad }}
           getItemLayout={(_, i) => ({ length: PAGE_HEIGHT + 8, offset: (PAGE_HEIGHT + 8) * i, index: i })}
           onScrollBeginDrag={() => {
             userScrollingRef.current = true;
@@ -809,8 +792,79 @@ export default function Reader() {
           activeBIdx={activeBIdx}
           onPlayChunk={(i) => playChunk(i, 0)}
           bottomPadding={bottomPad}
+          topPadding={altCabecalho}
         />
       )}
+
+      {/* Barra de cima no desenho do iOS 26: botoes de vidro, titulo no meio e
+          desfoque por baixo — as paginas correm por tras dela.
+          🚨 Antes: voltar era o TEXTO «‹» num alvo de ~38pt e «Capitulos» nao
+             existia como botao. «Ensure that each button clearly communicates
+             its purpose.» */}
+      <View
+        style={[styles.cabecalho, { paddingTop: insets.top }]}
+        onLayout={(e) => setAltCabecalho(e.nativeEvent.layout.height)}
+      >
+        <BlurView
+          intensity={80}
+          tint={Platform.OS === 'ios'
+            ? (escuro ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight')
+            : (escuro ? 'dark' : 'light')}
+          style={StyleSheet.absoluteFill}
+        />
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: veuBarra }]} pointerEvents="none" />
+
+        <View style={styles.navBar}>
+          <View style={styles.navLado}>
+            <BotaoVidro simbolo="chevron.left" rotulo="Voltar para a biblioteca" onPress={() => router.back()} />
+          </View>
+
+          <View style={styles.navCentro}>
+            <Text numberOfLines={1} style={styles.navTitulo} accessibilityRole="header">{doc.title}</Text>
+            <Text numberOfLines={1} style={styles.navSub}>
+              {chapterName ? `${chapterName} · ` : ''}pág {currentPage} de {doc.total_pages}
+            </Text>
+          </View>
+
+          <View style={[styles.navLado, styles.navLadoDireito]}>
+            <BotaoVidro
+              simbolo="list.bullet"
+              rotulo="Capítulos"
+              dica={toc?.length ? `${toc.length} capítulos` : 'Este livro não tem índice'}
+              onPress={() => setTocOpen(true)}
+              desabilitado={!toc?.length}
+            />
+            <BotaoVidro
+              simbolo="ellipsis"
+              rotulo="Mais opções"
+              dica="Marcadores, inteligência artificial, acrescentar páginas, baixar, renomear"
+              onPress={() => setMaisAberto(true)}
+            />
+          </View>
+        </View>
+
+        {semRede || acrescentando ? (
+          <View style={styles.faixa} accessibilityLiveRegion="polite">
+            {acrescentando && !semRede
+              ? <ActivityIndicator size="small" color={c.rotulo2} />
+              : <Simbolo nome="wifi.slash" tamanho={15} cor={c.rotulo2} peso="semibold" />}
+            <Text style={styles.faixaTexto} numberOfLines={2}>
+              {semRede
+                ? 'Sem conexão — tocando o que está baixado no iPhone.'
+                : `${doc.status_detalhe || 'Acrescentando páginas'}. O livro segue aberto.`}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Páginas | Texto — o controle segmentado NATIVO do iOS. */}
+        <Segmentado
+          valores={['Páginas', 'Texto']}
+          indice={viewMode === 'pdf' ? 0 : 1}
+          aoMudar={(i) => setViewMode(i === 0 ? 'pdf' : 'text')}
+          estilo={styles.segmentado}
+        />
+        <View style={styles.cabecalhoFilete} pointerEvents="none" />
+      </View>
 
       {/* Player flutuante (BlurView absolute bottom) */}
       <View style={[styles.playerFloat, { paddingBottom: insets.bottom + 8 }]} pointerEvents="box-none">
@@ -855,7 +909,7 @@ export default function Reader() {
             //    velha no player fazia o AirPods / a tela de bloqueio retomarem
             //    nela, e no fim do trecho a leitura parava (nextIdx = 0).
             //    Carregando (trecho começando) conta como tocando.
-            if (tocandoAvulso()) { soundChunkIdxRef.current = -1; return; }
+            if (tocandoAvulso()) { esquecerTrecho(); return; }
             // 🚨 Duas trocas seguidas: a 2ª chega com a 1ª ainda carregando.
             //    Herda o alvo dela — ler `posMs` (0 na carga) e «carregando =
             //    tocando» fazia um livro PAUSADO tocar do início do trecho.
@@ -870,7 +924,7 @@ export default function Reader() {
             const ms = voo ? voo.ms
               : st === State.Loading && ult && ult.idx === idx ? ult.ms   // seek ainda pendente
               : tinha ? posMs : (retomarMsRef.current ?? 0);
-            soundChunkIdxRef.current = -1;
+            esquecerTrecho();
             retomarMsRef.current = null;
             if (tocava) await playChunk(idx, ms);
             else if (tinha) await playChunk(idx, ms, false);
@@ -899,39 +953,55 @@ export default function Reader() {
         </ScrollView>
       </Folha>
 
-      <Folha aberta={maisAberto} titulo={doc.title} aoFechar={() => setMaisAberto(false)}>
+      <Folha aberta={maisAberto} titulo={doc.title} aoFechar={() => setMaisAberto(false)} fundo="agrupado">
         <ScrollView showsVerticalScrollIndicator={false}>
-          <LinhaFolha
-            texto="Marcadores e notas"
-            aviso={marcadores?.length ? `${marcadores.length} ${marcadores.length === 1 ? 'marcador' : 'marcadores'}` : 'Marque o trecho que está ouvindo'}
-            ativo={false}
-            onPress={() => { setMaisAberto(false); depoisDeFechar(() => setMarcAberto(true)); }}
-          />
-          <LinhaFolha texto="Resumo, perguntas e quiz" aviso="Inteligência artificial sobre este livro"
-            ativo={false} onPress={abrirIa} />
-          {doc.status === 'pronto' || !doc.status ? (
-            <LinhaFolha texto="Acrescentar páginas" aviso="Fotos das próximas páginas do livro físico"
-              ativo={false} onPress={acrescentar} />
-          ) : null}
-          <LinhaFolha texto={rotuloDownload} aviso={avisoDownload} ativo={false} onPress={baixar} />
-          {baixado && baixado.baixados > 0 && !baixando ? (
-            <LinhaFolha texto="Apagar o download" aviso="Libera espaço; o livro continua na conta"
-              ativo={false} onPress={apagarDownload} />
-          ) : null}
-          {Platform.OS === 'ios' && !semRede ? (
-            <LinhaFolha texto="Renomear" ativo={false} onPress={renomear} />
-          ) : null}
+          <Secao estilo={styles.secaoFolha}>
+            <Celula
+              icone="bookmark.fill"
+              quadro={sis.laranja}
+              titulo="Marcadores e notas"
+              subtitulo={marcadores?.length ? `${marcadores.length} ${marcadores.length === 1 ? 'marcador' : 'marcadores'}` : 'Marque o trecho que está ouvindo'}
+              seta
+              onPress={() => { setMaisAberto(false); depoisDeFechar(() => setMarcAberto(true)); }}
+            />
+            <Celula icone="sparkles" quadro={sis.roxo} titulo="Resumo, perguntas e quiz"
+              subtitulo="Inteligência artificial sobre este livro" seta onPress={abrirIa} />
+          </Secao>
+          <Secao estilo={styles.secaoFolhaUltima}>
+            {doc.status === 'pronto' || !doc.status ? (
+              <Celula icone="doc.badge.plus" quadro={sis.azul} titulo="Acrescentar páginas"
+                subtitulo="Fotos das próximas páginas do livro físico" seta onPress={acrescentar} />
+            ) : null}
+            <Celula
+              icone={baixado && baixado.baixados >= baixado.total && baixado.total > 0 && !baixando
+                ? 'checkmark.circle.fill' : 'arrow.down.circle'}
+              quadro={sis.verde}
+              titulo={rotuloDownload}
+              subtitulo={avisoDownload}
+              carregando={!!baixando}
+              onPress={baixar}
+            />
+            {baixado && baixado.baixados > 0 && !baixando ? (
+              <Celula icone="trash" quadro={sis.vermelho} titulo="Apagar o download"
+                subtitulo="Libera espaço; o livro continua na conta" destrutivo onPress={apagarDownload} />
+            ) : null}
+            {Platform.OS === 'ios' && !semRede ? (
+              <Celula icone="pencil" quadro={sis.cinza} titulo="Renomear" onPress={renomear} />
+            ) : null}
+          </Secao>
         </ScrollView>
       </Folha>
 
       <Folha aberta={marcAberto} titulo="Marcadores e notas" aoFechar={() => setMarcAberto(false)}>
         <ScrollView showsVerticalScrollIndicator={false}>
           {!semRede ? (
-            <LinhaFolha texto="Marcar este trecho" aviso={`Página ${currentPage}`} ativo={false} onPress={marcarAqui} />
+            <LinhaFolha icone="bookmark" texto="Marcar este trecho" aviso={`Página ${currentPage}`}
+              ativo={false} onPress={marcarAqui} />
           ) : null}
           {(marcadores ?? []).map((m) => (
             <LinhaFolha
               key={m.id}
+              icone="bookmark.fill"
               texto={m.nota || m.trecho}
               aviso={m.nota ? `pág. ${m.pagina} · ${m.trecho}` : undefined}
               direita={m.nota ? undefined : String(m.pagina)}
@@ -946,7 +1016,7 @@ export default function Reader() {
           ) : null}
         </ScrollView>
       </Folha>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1003,11 +1073,13 @@ const PdfPage = memo(function PdfPage({ docId, page, words, isActive, boundaries
 });
 
 // ===== Text view — texto puro, scroll, click pra tocar trecho =====
-function TextView({ docId, chunks, chunkIdx, boundaries, activeBIdx, onPlayChunk, bottomPadding }: {
+function TextView({ docId, chunks, chunkIdx, boundaries, activeBIdx, onPlayChunk, bottomPadding, topPadding }: {
   docId: string; chunks: Chunk[]; chunkIdx: number;
   boundaries: Boundary[]; activeBIdx: number;
   onPlayChunk: (idx: number) => void;
   bottomPadding: number;
+  /** Altura da barra que flutua por cima: o trecho ativo para logo abaixo dela. */
+  topPadding: number;
 }) {
   const c = useTema();
   const styles = useMemo(() => criarEstilos(c), [c]);
@@ -1019,14 +1091,15 @@ function TextView({ docId, chunks, chunkIdx, boundaries, activeBIdx, onPlayChunk
   useEffect(() => {
     const y = offsetsRef.current[chunkIdx];
     if (y != null) {
-      scrollRef.current?.scrollTo({ y: Math.max(0, y - 80), animated: true });
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - topPadding - 24), animated: true });
     }
   }, [chunkIdx]);
 
   return (
     <ScrollView
       ref={scrollRef}
-      contentContainerStyle={[styles.textWrap, { paddingBottom: bottomPadding }]}
+      style={styles.textoFundo}
+      contentContainerStyle={[styles.textWrap, { paddingTop: topPadding + espaco.padrao, paddingBottom: bottomPadding }]}
       showsVerticalScrollIndicator={false}
     >
       {chunks.map((tr) => {
@@ -1038,7 +1111,7 @@ function TextView({ docId, chunks, chunkIdx, boundaries, activeBIdx, onPlayChunk
             key={tr.index}
             onPress={() => onPlayChunk(tr.index)}
             onLayout={(e) => { offsetsRef.current[tr.index] = e.nativeEvent.layout.y; }}
-            style={styles.textChunk}
+            style={[styles.textChunk, isActive && styles.textChunkActive]}
           >
             {/* 🚨 «Make useful text selectable» — num leitor, copiar um
                 trecho e' basico, e nao dava. */}
@@ -1055,84 +1128,50 @@ function TextView({ docId, chunks, chunkIdx, boundaries, activeBIdx, onPlayChunk
   );
 }
 
-// ===== Player =====
-function Chevron() {
-  const c = useTema();
-  return (
-    <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke={c.ink}
-      strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-      <Path d="M15 5l-7 7 7 7" />
-    </Svg>
-  );
-}
-
-function IconeMais() {
-  const c = useTema();
-  return (
-    <Svg width={22} height={22} viewBox="0 0 24 24" fill={c.ink}>
-      <Path d="M5 10.3a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Zm7 0a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Zm7 0a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Z" />
-    </Svg>
-  );
-}
-
-function IconeLista({ ativo }: { ativo: boolean }) {
-  const c = useTema();
-  const tom = ativo ? c.ink : c.mist;
-  return (
-    <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={tom}
-      strokeWidth={1.9} strokeLinecap="round">
-      <Path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" />
-    </Svg>
-  );
-}
-
 const criarEstilos = (c: Paleta) => StyleSheet.create({
-  fill: { flex: 1, backgroundColor: c.snow },
-  center: { alignItems: 'center', justifyContent: 'center' },
+  fill: { flex: 1, backgroundColor: c.fundo },
+  center: { alignItems: 'center', justifyContent: 'center', gap: espaco.pequeno },
 
+  // Barra de cima: flutua sobre o conteudo, com desfoque e filete embaixo.
+  cabecalho: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, paddingBottom: espaco.pequeno },
+  cabecalhoFilete: {
+    position: 'absolute', left: 0, right: 0, bottom: 0,
+    height: StyleSheet.hairlineWidth, backgroundColor: c.separador,
+  },
   navBar: {
     flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: espaco.pequeno, paddingVertical: espaco.micro,
-    backgroundColor: c.white,
+    paddingHorizontal: espaco.padrao, paddingVertical: espaco.micro,
     gap: espaco.pequeno,
   },
-  // 🚨 O centro vem DAQUI agora. Antes o `Toque` impunha aos filhos, e
-  //    era isso que desmontava todo layout que nao fosse icone.
-  navBotao: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  // 🚨 Os dois lados com a MESMA largura: so' assim o titulo fica no meio
+  //    da tela, e nao no meio do que sobrou entre um botao e dois.
+  navLado: { width: 96, flexDirection: 'row', alignItems: 'center', gap: espaco.pequeno },
+  navLadoDireito: { justifyContent: 'flex-end' },
   navCentro: { flex: 1, minWidth: 0, alignItems: 'center' },
-  navTitulo: { ...tipo.destaque, color: c.ink, textAlign: 'center' },
-  navSub: { ...tipo.legenda, color: c.slate, textAlign: 'center', marginTop: 1 },
+  navTitulo: { ...tipo.destaque, color: c.rotulo, textAlign: 'center' },
+  navSub: { ...tipo.legenda, color: c.rotulo2, textAlign: 'center', marginTop: 1, fontVariant: ['tabular-nums'] },
 
-  segmentado: {
-    flexDirection: 'row',
-    marginHorizontal: espaco.padrao, marginBottom: espaco.pequeno,
-    backgroundColor: c.cloud,
-    borderRadius: raio.pequeno, padding: 2, gap: 2,
-    borderBottomWidth: 0,
-  },
-  segmentoBotao: {
-    flex: 1, minHeight: 36, borderRadius: 6,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  segmentoAtivo: {
-    backgroundColor: c.white,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1, shadowRadius: 3, elevation: 2,
-  },
-  segmentoTexto: { ...tipo.subtitulo, fontWeight: '600', color: c.slate },
-  segmentoTextoAtivo: { color: c.ink },
+  segmentado: { marginHorizontal: espaco.padrao, marginTop: espaco.pequeno },
 
+  paginas: { flex: 1 },
   pageWrap: { marginVertical: 4 },
-  pageImg: { width: SCREEN_W, height: PAGE_HEIGHT, backgroundColor: c.white },
+  pageImg: { width: SCREEN_W, height: PAGE_HEIGHT, backgroundColor: c.fundoSimples },
 
-  textWrap: { padding: 24, paddingBottom: 40 },
-  textChunk: { marginBottom: 18 },
+  // Vista de Texto: pagina de leitura no fundo simples (branco/preto), corpo
+  // de 17 com entrelinha folgada — a medida de leitura do iOS.
+  textoFundo: { flex: 1, backgroundColor: c.fundoSimples },
+  textWrap: { paddingHorizontal: espaco.ar },
+  textChunk: {
+    marginHorizontal: -espaco.medio, paddingHorizontal: espaco.medio, paddingVertical: 6,
+    borderRadius: raio.pequeno, marginBottom: espaco.medio,
+  },
+  textChunkActive: { backgroundColor: c.highlight },
   textBody: {
-    fontSize: 17, lineHeight: 26,
-    color: c.charcoal,
+    fontSize: 17, lineHeight: 27, letterSpacing: -0.2,
+    color: c.rotulo,
     fontFamily: fonts.body,
   },
-  textBodyActive: { backgroundColor: c.highlight, color: c.ink },
+  textBodyActive: { color: c.rotulo },
 
   playerFloat: {
     position: 'absolute',
@@ -1140,28 +1179,20 @@ const criarEstilos = (c: Paleta) => StyleSheet.create({
     paddingHorizontal: 10, paddingTop: 8,
   },
 
-
-
-
-
-  // Sheet de velocidade
-
-  // TOC sheet
-  tocEmpty: { ...tipo.chamada, color: c.slate, textAlign: 'center', paddingVertical: espaco.ar },
+  // Sumario e marcadores vazios
+  tocEmpty: { ...tipo.subtitulo, color: c.rotulo2, textAlign: 'center', paddingVertical: espaco.ar },
+  secaoFolha: { marginBottom: espaco.ar },
+  secaoFolhaUltima: { marginBottom: 0 },
 
   faixa: {
     flexDirection: 'row', alignItems: 'center', gap: espaco.pequeno,
-    marginHorizontal: espaco.padrao, marginBottom: espaco.pequeno,
+    marginHorizontal: espaco.padrao, marginTop: espaco.pequeno,
     paddingHorizontal: espaco.medio, paddingVertical: espaco.pequeno,
-    backgroundColor: c.cloud, borderRadius: raio.pequeno,
+    backgroundColor: c.preench, borderRadius: raio.medio,
   },
-  faixaTexto: { ...tipo.nota, color: c.slate, flex: 1 },
+  faixaTexto: { ...tipo.nota, color: c.rotulo2, flex: 1 },
 
-  erroTitulo: { ...tipo.destaque, color: c.ink, textAlign: 'center', paddingHorizontal: espaco.heroi },
-  erroTexto: { ...tipo.subtitulo, color: c.slate, textAlign: 'center', marginTop: espaco.pequeno, paddingHorizontal: espaco.heroi },
-  erroBotao: {
-    marginTop: espaco.padrao, minHeight: 44, paddingHorizontal: espaco.padrao,
-    borderRadius: raio.medio, backgroundColor: c.ink, alignItems: 'center', justifyContent: 'center',
-  },
-  erroBotaoTexto: { ...tipo.destaque, color: c.snow },
+  erroTitulo: { ...tipo.titulo3, color: c.rotulo, textAlign: 'center', paddingHorizontal: espaco.heroi, marginTop: espaco.pequeno },
+  erroTexto: { ...tipo.subtitulo, color: c.rotulo2, textAlign: 'center', paddingHorizontal: espaco.heroi },
+  erroBotao: { marginTop: espaco.padrao },
 });

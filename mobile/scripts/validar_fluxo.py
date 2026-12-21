@@ -162,6 +162,9 @@ def v_navegacao():
         if f.endswith("_layout.tsx"):
             continue
         r = f[len("app/"):-len(".tsx")]
+        # 🚨 Grupo do expo-router (`(abas)/`) nao entra na URL: `app/(abas)/buscar.tsx`
+        #    E' a tela `/buscar`. Sem isto o mapa acusou «SEM TELA» nas tres abas.
+        r = re.sub(r"\([^)/]+\)/", "", r)
         r = "/" if r == "index" else "/" + r.split("/")[0]
         ROTA.setdefault(r, f)
     grafo, volta = [], set()

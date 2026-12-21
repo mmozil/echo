@@ -53,6 +53,54 @@ export async function pararAvulso() {
   if (!_avulso) return;
   try { await TrackPlayer.reset(); } catch {}
   _urlAvulso = '';   // fila vazia: a tela da IA não pode mais dizer «Continuar»
+  _livro = null;
+}
+
+// =========================================================================
+// QUAL TRECHO DE QUAL LIVRO ESTÁ NO PLAYER — fora da árvore do React
+// =========================================================================
+// 🚨 O leitor guardava isso numa ref, que MORRE no desmonte. Voltar à
+//    biblioteca com o áudio tocando e reabrir o MESMO livro montava um leitor
+//    que achava o player vazio: no fim do trecho o avanço via «nada carregado»
+//    e a leitura parava sozinha. Agora o leitor novo ADOTA o trecho — mas só se
+//    a faixa ativa for a mesma que ele carregou (o Stop da tela de bloqueio
+//    esvazia a fila sem passar por aqui).
+// `voz`: as marcas palavra → tempo são por voz; o leitor que adota o trecho
+// precisa das marcas da voz com que ELE foi carregado, não da voz da conta.
+type TrechoNoPlayer = { docId: string; idx: number; url: string; voz: string };
+let _livro: TrechoNoPlayer | null = null;
+
+// O leitor aberto OUVE as marcações: o avanço de um leitor já desmontado (a
+// função registrada sobrevive de propósito) pode terminar de carregar o trecho
+// seguinte DEPOIS que o leitor novo adotou o anterior — sem ouvir, a tela
+// ficava um trecho atrás e o avanço repetia o trecho.
+const _ouvintesLivro = new Set<(m: TrechoNoPlayer) => void>();
+
+export function marcarLivroNoPlayer(m: TrechoNoPlayer | null) {
+  _livro = m;
+  if (m) _ouvintesLivro.forEach((f) => { try { f(m); } catch {} });
+}
+
+export function ouvirLivroNoPlayer(f: (m: TrechoNoPlayer) => void) {
+  _ouvintesLivro.add(f);
+  return () => { _ouvintesLivro.delete(f); };
+}
+
+// A velocidade vive no player, não na tela: o leitor reaberto nascia em 1× com
+// o áudio a 1,5× — os tempos na tela saíam errados e o trecho seguinte
+// carregava em 1×. `getRate` não serve: pausado, o AVPlayer diz 0.
+let _taxa = 1;
+export function taxaAtual() { return _taxa; }
+
+/** O trecho do livro `docId` que ainda está no player (e a voz dele), ou null. */
+export async function trechoAdotavel(docId: string): Promise<{ idx: number; voz: string } | null> {
+  if (_avulso || !_livro || _livro.docId !== docId) return null;
+  const m = _livro;
+  try {
+    return (await TrackPlayer.getActiveTrack())?.url === m.url ? { idx: m.idx, voz: m.voz } : null;
+  } catch {
+    return null;
+  }
 }
 
 // Onde o livro estava quando o podcast entrou — para retomar no mesmo ponto.
@@ -205,6 +253,7 @@ export type TrackMeta = {
 export async function loadAndPlay(track: TrackMeta, seekSec = 0, rate = 1, tocar = true) {
   await ensurePlayerSetup();
   _avulso = false;
+  _livro = null;   // a faixa velha sai agora; quem carregou marca a nova depois
   await TrackPlayer.reset();
   await TrackPlayer.add({
     url: track.url,
@@ -219,19 +268,21 @@ export async function loadAndPlay(track: TrackMeta, seekSec = 0, rate = 1, tocar
     pitchAlgorithm: PitchAlgorithm.Voice,
   });
   if (seekSec > 0) await TrackPlayer.seekTo(seekSec);
+  _taxa = rate;
   await TrackPlayer.setRate(rate);
   if (tocar) await TrackPlayer.play();
 }
 
 /** Esvazia o player (nada da faixa antiga pode sobrar para o AirPods retomar). */
 export async function limparPlayer() {
+  _livro = null;
   try { await TrackPlayer.reset(); } catch {}
 }
 
 export async function play() { await TrackPlayer.play(); }
 export async function pause() { await TrackPlayer.pause(); }
 export async function seekTo(seconds: number) { await TrackPlayer.seekTo(seconds); }
-export async function setRate(rate: number) { await TrackPlayer.setRate(rate); }
+export async function setRate(rate: number) { _taxa = rate; await TrackPlayer.setRate(rate); }
 
 export async function jumpBy(deltaSec: number) {
   const p = await TrackPlayer.getProgress();

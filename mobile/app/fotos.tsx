@@ -15,15 +15,17 @@ import {
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import Svg, { Path } from 'react-native-svg';
 import { acrescentarFotos, enviarFotos, fraseDoErro, type ArquivoLocal } from '@/lib/api';
-import { tipo, espaco, raio, useTema, useAcento, type Paleta } from '@/lib/theme';
+import { tipo, espaco, raio, useTema, useSistema, type Paleta } from '@/lib/theme';
 import { Toque } from '@/components/Toque';
+import {
+  BarraTopo, Botao, BotaoVidro, Celula, Secao, Simbolo, ALTURA_BARRA,
+} from '@/components/ios';
 
 const LADO_MAXIMO = 2600;          // o mesmo do servidor
 const POR_ENVIO = 60;              // ~60 MB: cabe com folga no limite de 300 MB do servidor
@@ -51,8 +53,9 @@ async function reduzir(f: Foto): Promise<Foto> {
 
 export default function Fotos() {
   const c = useTema();
-  const ac = useAcento();
-  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const sis = useSistema();
+  const estilos = useMemo(() => criarEstilos(c), [c]);
+  const ins = useSafeAreaInsets();
   const qc = useQueryClient();
   const { docId, origem, livro } = useLocalSearchParams<{ docId?: string; origem?: string; livro?: string }>();
   const acrescentar = !!docId;
@@ -151,128 +154,123 @@ export default function Fotos() {
     : `Enviar ${n} ${n === 1 ? 'página' : 'páginas'}`;
 
   return (
-    <SafeAreaView style={estilos.tela} edges={['top', 'left', 'right', 'bottom']}>
+    <SafeAreaView style={estilos.tela} edges={['left', 'right', 'bottom']}>
       <KeyboardAvoidingView style={estilos.tela} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={estilos.topo}>
-          <Toque rotulo="Voltar" onPress={() => router.back()} style={estilos.voltar}>
-            <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke={c.ink}
-              strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-              <Path d="M15 5l-7 7 7 7" />
-            </Svg>
-          </Toque>
-          <Text style={estilos.titulo} numberOfLines={1}>
-            {acrescentar ? 'Acrescentar páginas' : 'Fotografar páginas'}
-          </Text>
-          <View style={estilos.voltar} />
-        </View>
-
         <FlatList
           data={fotos}
           keyExtractor={(f, i) => `${f.uri}-${i}`}
           numColumns={3}
-          columnWrapperStyle={{ gap: espaco.pequeno }}
-          contentContainerStyle={estilos.lista}
+          columnWrapperStyle={estilos.colunas}
+          contentContainerStyle={[estilos.lista, { paddingTop: ins.top + ALTURA_BARRA + espaco.pequeno }]}
+          keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
-            <View style={{ gap: espaco.medio, marginBottom: espaco.medio }}>
+            <View>
               <Text style={estilos.explica}>
                 {acrescentar
                   ? `As páginas entram no fim de «${livro || 'este livro'}», na ordem abaixo.`
                   : 'Fotografe uma página por foto, na ordem do livro. Luz boa, página inteira no quadro e sem dedo sobre o texto.'}
               </Text>
               {!acrescentar ? (
-                <TextInput
-                  value={titulo}
-                  onChangeText={setTitulo}
-                  placeholder="Título (opcional)"
-                  placeholderTextColor={c.mist}
-                  maxLength={200}
-                  style={estilos.campo}
-                  accessibilityLabel="Título do livro, opcional"
-                />
+                <Secao titulo="Título">
+                  <Celula>
+                    <TextInput
+                      value={titulo}
+                      onChangeText={setTitulo}
+                      placeholder="Opcional"
+                      placeholderTextColor={c.rotulo3}
+                      maxLength={200}
+                      style={estilos.campo}
+                      accessibilityLabel="Título do livro, opcional"
+                    />
+                  </Celula>
+                </Secao>
               ) : null}
-              <View style={estilos.botoes}>
-                <Toque rotulo="Fotografar uma página" onPress={fotografar} style={[estilos.botao, estilos.botaoForte]}>
-                  <Text style={[estilos.botaoTexto, estilos.botaoTextoForte]}>Fotografar página</Text>
-                </Toque>
-                <Toque rotulo="Escolher fotos da galeria" onPress={daGaleria} style={estilos.botao}>
-                  <Text style={estilos.botaoTexto}>Da galeria</Text>
-                </Toque>
-              </View>
-              {n ? <Text style={estilos.contagem}>{n} {n === 1 ? 'página' : 'páginas'} · toque numa para tirar</Text> : null}
+              <Secao titulo="Páginas">
+                <Celula icone="camera" quadro={sis.azul} titulo="Fotografar página"
+                  rotulo="Fotografar uma página" onPress={fotografar} />
+                <Celula icone="photo.on.rectangle" quadro={sis.verde} titulo="Da galeria"
+                  subtitulo="Na ordem em que você tocar" rotulo="Escolher fotos da galeria" onPress={daGaleria} />
+              </Secao>
+              {n ? (
+                <Text style={estilos.contagem}>
+                  {n} {n === 1 ? 'página' : 'páginas'} · toque numa para tirar
+                </Text>
+              ) : null}
             </View>
           }
           ListEmptyComponent={
-            <Text style={estilos.vazio}>Nenhuma página ainda.</Text>
+            <View style={estilos.vazio}>
+              <Simbolo nome="doc.text" tamanho={40} cor={c.rotulo3} />
+              <Text style={estilos.vazioTexto}>Nenhuma página ainda.</Text>
+            </View>
           }
           renderItem={({ item, index }) => (
             <Toque rotulo={`Página ${index + 1}. Toque para tirar.`} onPress={() => tirar(index)}
-              alvoMinimo={false} escala={0.97} style={estilos.miniatura}>
+              alvoMinimo={false} escala={0.97} style={[estilos.miniatura, { borderColor: c.separador }]}>
               <Image source={{ uri: item.uri }} style={estilos.miniaturaImagem} contentFit="cover" />
               <View style={estilos.numero}><Text style={estilos.numeroTexto}>{index + 1}</Text></View>
+              <View style={estilos.lixo}>
+                <Simbolo nome="trash" tamanho={13} cor="white" peso="semibold" />
+              </View>
             </Toque>
           )}
         />
 
         <View style={estilos.rodape}>
-          <Toque
+          {ocupado ? (
+            <View style={estilos.andamento} accessibilityLiveRegion="polite">
+              <ActivityIndicator color={c.rotulo3} size="small" />
+              <Text style={estilos.andamentoTexto}>{ocupado}</Text>
+            </View>
+          ) : null}
+          <Botao
+            titulo={n ? rotuloEnviar : 'Fotografe a primeira página'}
             rotulo={rotuloEnviar}
             onPress={enviar}
-            disabled={!n || !!ocupado}
-            style={[estilos.enviar, (!n || !!ocupado) && estilos.enviarDesligado]}
-          >
-            {ocupado ? (
-              <View style={estilos.enviarLinha}>
-                <ActivityIndicator color="white" />
-                <Text style={estilos.enviarTexto}>{ocupado}</Text>
-              </View>
-            ) : (
-              <Text style={estilos.enviarTexto}>{n ? rotuloEnviar : 'Fotografe a primeira página'}</Text>
-            )}
-          </Toque>
+            desabilitado={!n}
+            carregando={!!ocupado}
+            cheio
+          />
         </View>
       </KeyboardAvoidingView>
+
+      <BarraTopo
+        titulo={acrescentar ? 'Acrescentar páginas' : 'Fotografar páginas'}
+        sempre
+        esquerda={<BotaoVidro simbolo="chevron.left" rotulo="Voltar" onPress={() => router.back()} />}
+      />
     </SafeAreaView>
   );
 }
 
-const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
-  tela: { flex: 1, backgroundColor: c.snow },
-  topo: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: espaco.pequeno, paddingVertical: espaco.micro,
-  },
-  voltar: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  titulo: { ...tipo.destaque, color: c.ink, flex: 1, textAlign: 'center' },
+const criarEstilos = (c: Paleta) => StyleSheet.create({
+  tela: { flex: 1, backgroundColor: c.fundo },
   lista: { paddingHorizontal: espaco.padrao, paddingBottom: espaco.heroi, gap: espaco.pequeno },
-  explica: { ...tipo.subtitulo, color: c.slate },
-  campo: {
-    ...tipo.corpo, color: c.ink, backgroundColor: c.white,
-    borderWidth: 1, borderColor: c.border, borderRadius: raio.medio,
-    paddingHorizontal: espaco.padrao, paddingVertical: espaco.medio,
+  colunas: { gap: espaco.pequeno },
+  explica: { ...tipo.subtitulo, color: c.rotulo2, marginBottom: espaco.ar, paddingHorizontal: espaco.padrao },
+  campo: { ...tipo.corpo, color: c.rotulo, paddingVertical: 0, minHeight: 30 },
+  contagem: {
+    ...tipo.nota, color: c.rotulo2, textTransform: 'uppercase',
+    paddingHorizontal: espaco.padrao, marginTop: -espaco.padrao, marginBottom: espaco.pequeno,
   },
-  botoes: { flexDirection: 'row', gap: espaco.pequeno },
-  botao: {
-    flex: 1, minHeight: 48, borderRadius: raio.medio, borderWidth: 1, borderColor: c.border,
-    backgroundColor: c.white, alignItems: 'center', justifyContent: 'center',
+  vazio: { alignItems: 'center', gap: espaco.medio, paddingVertical: espaco.secao },
+  vazioTexto: { ...tipo.subtitulo, color: c.rotulo2, textAlign: 'center' },
+  miniatura: {
+    flex: 1 / 3, aspectRatio: 0.75, borderRadius: raio.pequeno, overflow: 'hidden',
+    backgroundColor: c.preench, borderWidth: StyleSheet.hairlineWidth,
   },
-  botaoForte: { backgroundColor: c.ink, borderColor: c.ink },
-  botaoTexto: { ...tipo.destaque, color: c.ink },
-  botaoTextoForte: { color: c.snow },
-  contagem: { ...tipo.nota, color: c.slate },
-  vazio: { ...tipo.chamada, color: c.mist, textAlign: 'center', paddingVertical: espaco.heroi },
-  miniatura: { flex: 1 / 3, aspectRatio: 0.75, borderRadius: raio.pequeno, overflow: 'hidden', backgroundColor: c.cloud },
   miniaturaImagem: { width: '100%', height: '100%' },
   numero: {
     position: 'absolute', left: espaco.micro, bottom: espaco.micro,
-    minWidth: 24, paddingHorizontal: 6, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.6)',
+    minWidth: 24, paddingHorizontal: 6, borderRadius: raio.pilula, backgroundColor: 'rgba(0,0,0,0.6)',
   },
   numeroTexto: { ...tipo.legenda, fontWeight: '700', color: 'white', textAlign: 'center' },
-  rodape: { paddingHorizontal: espaco.padrao, paddingTop: espaco.pequeno, paddingBottom: espaco.pequeno },
-  enviar: {
-    minHeight: 52, borderRadius: raio.medio, backgroundColor: ac,
-    alignItems: 'center', justifyContent: 'center', paddingHorizontal: espaco.padrao,
+  lixo: {
+    position: 'absolute', right: espaco.micro, top: espaco.micro,
+    width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center', justifyContent: 'center',
   },
-  enviarDesligado: { opacity: 0.45 },
-  enviarLinha: { flexDirection: 'row', alignItems: 'center', gap: espaco.pequeno },
-  enviarTexto: { ...tipo.destaque, color: 'white' },
+  rodape: { paddingHorizontal: espaco.padrao, paddingVertical: espaco.pequeno, gap: espaco.pequeno },
+  andamento: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: espaco.pequeno },
+  andamentoTexto: { ...tipo.nota, color: c.rotulo2 },
 });

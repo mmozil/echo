@@ -41,14 +41,17 @@ export function temVidro(): boolean {
   return cache;
 }
 
-function CamadaVidro({ variante, tom, escuro }: {
-  variante: 'regular' | 'clear'; tom?: string; escuro: boolean;
+function CamadaVidro({ variante, tom, escuro, raio }: {
+  variante: 'regular' | 'clear'; tom?: string; escuro: boolean; raio?: number;
 }) {
   try {
     const { GlassView } = require('expo-glass-effect');
+    // 🚨 O raio vai NO vidro, nao so' no pai: recortar o vidro com
+    //    `overflow: hidden` apaga o brilho da borda, que e' o que o faz ler
+    //    como vidro.
     return (
       <GlassView
-        style={StyleSheet.absoluteFill}
+        style={[StyleSheet.absoluteFill, raio != null && { borderRadius: raio }]}
         glassEffectStyle={variante}
         tintColor={tom}
         colorScheme={escuro ? 'dark' : 'light'}
@@ -61,7 +64,7 @@ function CamadaVidro({ variante, tom, escuro }: {
 }
 
 export function Vidro({
-  children, style, variante = 'regular', tom, escuro = true, intensidadeAntiga = 45,
+  children, style, variante = 'regular', tom, escuro = true, intensidadeAntiga = 45, raio, recuo,
 }: {
   children?: React.ReactNode;
   style?: any;
@@ -70,13 +73,17 @@ export function Vidro({
   tom?: string;
   escuro?: boolean;
   intensidadeAntiga?: number;
+  /** Raio do proprio vidro (botao redondo, capsula). */
+  raio?: number;
+  /** Cor solida fora do iOS (web de teste, Android). */
+  recuo?: string;
 }) {
-  const veu = escuro ? 'rgba(20,22,26,0.55)' : 'rgba(255,255,255,0.6)';
+  const veu = tom ?? (escuro ? 'rgba(20,22,26,0.55)' : 'rgba(255,255,255,0.6)');
 
   if (temVidro()) {
     return (
       <View style={style}>
-        <CamadaVidro variante={variante} tom={tom} escuro={escuro} />
+        <CamadaVidro variante={variante} tom={tom} escuro={escuro} raio={raio} />
         {children}
       </View>
     );
@@ -96,7 +103,7 @@ export function Vidro({
   }
 
   return (
-    <View style={[style, { backgroundColor: escuro ? 'rgba(20,20,22,0.94)' : 'rgba(255,255,255,0.96)' }]}>
+    <View style={[style, { backgroundColor: recuo ?? (escuro ? 'rgba(20,20,22,0.94)' : 'rgba(255,255,255,0.96)') }]}>
       {children}
     </View>
   );

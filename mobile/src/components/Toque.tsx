@@ -29,7 +29,7 @@ const PressavelAnimado = Animated.createAnimatedComponent(Pressable);
 
 export function Toque({
   children, onPress, onLongPress, style, disabled, escala = 0.96, vibrar = false,
-  rotulo, dica, alvoMinimo = true,
+  rotulo, dica, alvoMinimo = true, papel = 'button', selecionado,
 }: {
   children: React.ReactNode;
   onPress: () => void;
@@ -42,6 +42,9 @@ export function Toque({
   rotulo: string;              // 🚨 obrigatorio: «accessibilityLabel on every interactive element»
   dica?: string;
   alvoMinimo?: boolean;
+  /** `tab` nas abas — o VoiceOver diz «aba, 1 de 3». */
+  papel?: 'button' | 'tab';
+  selecionado?: boolean;
 }) {
   const reduzido = useMovimentoReduzido();
   // 🚨 Com movimento reduzido a escala nao some — encolhe menos. Zerar o
@@ -64,10 +67,10 @@ export function Toque({
       } : undefined}
       disabled={disabled}
       hitSlop={FOLGA}
-      accessibilityRole="button"
+      accessibilityRole={papel}
       accessibilityLabel={rotulo}
       accessibilityHint={dica}
-      accessibilityState={{ disabled: !!disabled }}
+      accessibilityState={{ disabled: !!disabled, selected: selecionado }}
       // 🚨 `alvoMinimo` so' garante o minimo de 44pt da Apple. NAO centra,
       //    NAO estica: quem manda no desenho e' o `style` de quem chama.
       style={[alvoMinimo && estilos.alvo, style, anim]}

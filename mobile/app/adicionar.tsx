@@ -3,23 +3,24 @@
 // O servidor responde NA HORA com o livro «preparando»; o trabalho (baixar a
 // página, converter) roda lá em segundo plano. Então esta tela só envia e
 // volta: o andamento aparece no cartão da biblioteca.
+//
+// 21/12/2026 — formulario agrupado do iOS: cada campo num bloco, a explicacao
+// como rodape do bloco, e o botao preenchido no pe'.
 import { useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView,
-  StyleSheet, Text, TextInput, View,
+  Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
-import Svg, { Path } from 'react-native-svg';
 import { enviarLink, enviarTexto, fraseDoErro } from '@/lib/api';
-import { tipo, espaco, raio, useTema, useAcento, type Paleta } from '@/lib/theme';
-import { Toque } from '@/components/Toque';
+import { tipo, espaco, useTema, type Paleta } from '@/lib/theme';
+import { BarraTopo, Botao, BotaoVidro, Celula, Secao, ALTURA_BARRA } from '@/components/ios';
 
 export default function Adicionar() {
   const c = useTema();
-  const ac = useAcento();
-  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  const estilos = useMemo(() => criarEstilos(c), [c]);
+  const ins = useSafeAreaInsets();
   const qc = useQueryClient();
   const { modo } = useLocalSearchParams<{ modo?: string }>();
   const ehLink = modo === 'link';
@@ -52,103 +53,98 @@ export default function Adicionar() {
   }
 
   return (
-    <SafeAreaView style={estilos.tela} edges={['top', 'left', 'right', 'bottom']}>
+    <SafeAreaView style={estilos.tela} edges={['left', 'right', 'bottom']}>
       <KeyboardAvoidingView style={estilos.tela} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={estilos.topo}>
-          <Toque rotulo="Voltar" onPress={() => router.back()} style={estilos.voltar}>
-            <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke={c.ink}
-              strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-              <Path d="M15 5l-7 7 7 7" />
-            </Svg>
-          </Toque>
-          <Text style={estilos.titulo}>{ehLink ? 'Link' : 'Colar texto'}</Text>
-          <View style={estilos.voltar} />
-        </View>
-
-        <ScrollView contentContainerStyle={estilos.conteudo} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentContainerStyle={[estilos.conteudo, { paddingTop: ins.top + ALTURA_BARRA + espaco.pequeno }]}
+          keyboardShouldPersistTaps="handled"
+        >
           {ehLink ? (
-            <>
-              <TextInput
-                value={corpo}
-                onChangeText={setCorpo}
-                placeholder="https://"
-                placeholderTextColor={c.mist}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                textContentType="URL"
-                returnKeyType="send"
-                onSubmitEditing={enviar}
-                autoFocus
-                style={estilos.campo}
-                accessibilityLabel="Endereço do link"
-              />
-              <Text style={estilos.dica}>
-                Página da web, ou arquivo no Google Drive, Google Docs, OneDrive ou Dropbox. O arquivo
-                precisa estar compartilhado como «qualquer pessoa com o link». Pasta não serve: abra o
-                arquivo e copie o link dele.
-              </Text>
-            </>
+            <Secao
+              titulo="Endereço"
+              rodape={'Página da web, ou arquivo no Google Drive, Google Docs, OneDrive ou Dropbox. O arquivo '
+                + 'precisa estar compartilhado como «qualquer pessoa com o link». Pasta não serve: abra o '
+                + 'arquivo e copie o link dele.'}
+            >
+              <Celula>
+                <TextInput
+                  value={corpo}
+                  onChangeText={setCorpo}
+                  placeholder="https://"
+                  placeholderTextColor={c.rotulo3}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  textContentType="URL"
+                  returnKeyType="send"
+                  onSubmitEditing={enviar}
+                  autoFocus
+                  style={estilos.campo}
+                  accessibilityLabel="Endereço do link"
+                />
+              </Celula>
+            </Secao>
           ) : (
-            <>
-              <TextInput
-                value={corpo}
-                onChangeText={setCorpo}
-                placeholder="Cole o texto aqui"
-                placeholderTextColor={c.mist}
-                multiline
-                textAlignVertical="top"
-                autoFocus
-                style={[estilos.campo, estilos.campoGrande]}
-                accessibilityLabel="Texto para ouvir"
-              />
-              <Text style={estilos.dica}>Um artigo, um e-mail, qualquer texto copiado.</Text>
-            </>
+            <Secao titulo="Texto" rodape="Um artigo, um e-mail, qualquer texto copiado.">
+              <Celula>
+                <TextInput
+                  value={corpo}
+                  onChangeText={setCorpo}
+                  placeholder="Cole o texto aqui"
+                  placeholderTextColor={c.rotulo3}
+                  multiline
+                  textAlignVertical="top"
+                  autoFocus
+                  style={[estilos.campo, estilos.campoGrande]}
+                  accessibilityLabel="Texto para ouvir"
+                />
+              </Celula>
+            </Secao>
           )}
 
-          <TextInput
-            value={titulo}
-            onChangeText={setTitulo}
-            placeholder="Título (opcional)"
-            placeholderTextColor={c.mist}
-            maxLength={200}
-            style={estilos.campo}
-            accessibilityLabel="Título, opcional"
-          />
+          <Secao titulo="Título">
+            <Celula>
+              <TextInput
+                value={titulo}
+                onChangeText={setTitulo}
+                placeholder="Opcional"
+                placeholderTextColor={c.rotulo3}
+                maxLength={200}
+                style={estilos.campo}
+                accessibilityLabel="Título, opcional"
+              />
+            </Celula>
+          </Secao>
         </ScrollView>
 
         <View style={estilos.rodape}>
-          <Toque rotulo="Adicionar à biblioteca" onPress={enviar} disabled={enviando}
-            style={[estilos.enviar, (!pronto || enviando) && estilos.enviarDesligado]}>
-            {enviando ? <ActivityIndicator color="white" /> : <Text style={estilos.enviarTexto}>Adicionar</Text>}
-          </Toque>
+          {/* Sem texto pronto o botao fica apagado mas TOCAVEL: o toque explica o que falta. */}
+          <Botao
+            titulo="Adicionar"
+            rotulo="Adicionar à biblioteca"
+            icone="plus"
+            onPress={enviar}
+            carregando={enviando}
+            cheio
+            estilo={!pronto && estilos.apagado}
+          />
         </View>
       </KeyboardAvoidingView>
+
+      <BarraTopo
+        titulo={ehLink ? 'Link' : 'Colar texto'}
+        sempre
+        esquerda={<BotaoVidro simbolo="chevron.left" rotulo="Voltar" onPress={() => router.back()} />}
+      />
     </SafeAreaView>
   );
 }
 
-const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
-  tela: { flex: 1, backgroundColor: c.snow },
-  topo: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: espaco.pequeno, paddingVertical: espaco.micro,
-  },
-  voltar: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  titulo: { ...tipo.destaque, color: c.ink },
-  conteudo: { padding: espaco.padrao, gap: espaco.medio },
-  campo: {
-    ...tipo.corpo, color: c.ink, backgroundColor: c.white,
-    borderWidth: 1, borderColor: c.border, borderRadius: raio.medio,
-    paddingHorizontal: espaco.padrao, paddingVertical: espaco.medio,
-  },
+const criarEstilos = (c: Paleta) => StyleSheet.create({
+  tela: { flex: 1, backgroundColor: c.fundo },
+  conteudo: { paddingHorizontal: espaco.padrao },
+  campo: { ...tipo.corpo, color: c.rotulo, paddingVertical: 0, minHeight: 30 },
   campoGrande: { minHeight: 220 },
-  dica: { ...tipo.nota, color: c.slate },
   rodape: { paddingHorizontal: espaco.padrao, paddingVertical: espaco.pequeno },
-  enviar: {
-    minHeight: 52, borderRadius: raio.medio, backgroundColor: ac,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  enviarDesligado: { opacity: 0.45 },
-  enviarTexto: { ...tipo.destaque, color: 'white' },
+  apagado: { opacity: 0.45 },
 });
