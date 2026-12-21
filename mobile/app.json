@@ -2,7 +2,7 @@
   "expo": {
     "name": "Discoo",
     "slug": "echo",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "scheme": "echo",
     "userInterfaceStyle": "automatic",
@@ -33,6 +33,14 @@
     "plugins": [
       "expo-router",
       "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O Discoo abre as fotos que você escolher para ler o texto das páginas de um livro.",
+          "cameraPermission": "O Discoo usa a câmera para fotografar as páginas de um livro físico e ler o texto delas.",
+          "microphonePermission": false
+        }
+      ],
       [
         "expo-splash-screen",
         {

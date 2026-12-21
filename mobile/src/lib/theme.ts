@@ -77,6 +77,8 @@ export const FOLGA = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 // «Avoid using the same color to mean different things»: este so' pinta
 // o que apaga ou desconecta.
 export const perigo = '#E5484D';
+// Verde de acerto (quiz da IA) — o par do `perigo`, só para «certo».
+export const sucesso = '#30A46C';
 
 export const acento = {
   sobreClaro: '#455FFF',  // texto, icone e barra em fundo claro

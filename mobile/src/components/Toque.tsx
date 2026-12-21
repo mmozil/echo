@@ -28,11 +28,13 @@ const MOLA = { damping: 18, stiffness: 220, mass: 0.6 } as const;
 const PressavelAnimado = Animated.createAnimatedComponent(Pressable);
 
 export function Toque({
-  children, onPress, style, disabled, escala = 0.96, vibrar = false,
+  children, onPress, onLongPress, style, disabled, escala = 0.96, vibrar = false,
   rotulo, dica, alvoMinimo = true,
 }: {
   children: React.ReactNode;
   onPress: () => void;
+  /** Toque e segure — opções do item (renomear, apagar). Vibra ao disparar. */
+  onLongPress?: () => void;
   style?: any;
   disabled?: boolean;
   escala?: number;
@@ -56,6 +58,10 @@ export function Toque({
         if (vibrar) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         onPress();
       }}
+      onLongPress={onLongPress ? () => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        onLongPress();
+      } : undefined}
       disabled={disabled}
       hitSlop={FOLGA}
       accessibilityRole="button"

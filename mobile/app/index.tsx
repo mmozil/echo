@@ -16,16 +16,22 @@
 //   com `opacity`, que nao lê como toque. Agora e' mola na escala.
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Alert, FlatList, RefreshControl, StyleSheet, Text, View,
+  ActivityIndicator, Alert, FlatList, Platform, RefreshControl, StyleSheet, Text, View,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
+import * as DocumentPicker from 'expo-document-picker';
 import Svg, { Path } from 'react-native-svg';
-import { coverUrl, listDocuments, logout, initAuthToken, type DocSummary } from '@/lib/api';
-import { tipo, espaco, raio, useTema, useAcento, type Paleta } from '@/lib/theme';
+import {
+  coverUrl, listDocuments, logout, initAuthToken, estaPronto, enviarArquivo, tentarDeNovo,
+  apagarDocumento, renomearDocumento, fraseDoErro, type DocSummary,
+} from '@/lib/api';
+import { livrosBaixados, apagarBaixado, type Manifesto } from '@/lib/offline';
+import { tipo, espaco, raio, perigo, useTema, useAcento, type Paleta } from '@/lib/theme';
 import { Toque, Progresso } from '@/components/Toque';
+import { Folha, LinhaFolha } from '@/components/Folha';
 import { MenuBolha, IconeInicio, IconeBuscar, IconeContinuar, IconeAjustes } from '@/components/MenuBolha';
 
 
@@ -52,7 +58,15 @@ export default function Biblioteca() {
     queryKey: ['documents'],
     queryFn: listDocuments,
     enabled: autenticado,
+    // Enquanto algum livro está sendo preparado no servidor, a lista se
+    // atualiza sozinha a cada 2 s — o cartão mostra o andamento.
+    refetchInterval: (q) =>
+      (q.state.data ?? []).some(d => d.status === 'processando' || d.status === 'acrescentando') ? 2000 : false,
   });
+
+  const [adicionarAberto, setAdicionarAberto] = useState(false);
+  const [enviando, setEnviando] = useState<string | null>(null);
+  const [baixados, setBaixados] = useState<Manifesto[]>([]);
 
   useEffect(() => {
     if ((error as any)?.response?.status === 401) router.replace('/login');
@@ -62,6 +76,77 @@ export default function Biblioteca() {
   // no console e a tela mostrava «Sua biblioteca está vazia» — a leitura de
   // quem esta' do outro lado e' «perdi meus livros», nao «a rede caiu».
   const erroDeRede = !!error && (error as any)?.response?.status !== 401;
+
+  // Sem rede: o que está baixado no iPhone continua abrindo e tocando.
+  useEffect(() => {
+    if (erroDeRede) livrosBaixados().then(setBaixados).catch(() => setBaixados([]));
+  }, [erroDeRede]);
+
+  // ── Adicionar ───────────────────────────────────────────────────────────
+  // 🚨 O seletor do iOS já mostra iCloud Drive, Google Drive, OneDrive e
+  //    Dropbox (quando os apps estão instalados): é o mesmo «Arquivos».
+  async function escolherArquivos() {
+    const r = await DocumentPicker.getDocumentAsync({ type: '*/*', multiple: true, copyToCacheDirectory: true });
+    if (r.canceled || !r.assets?.length) return;
+    const recusados: string[] = [];
+    for (let i = 0; i < r.assets.length; i++) {
+      const a = r.assets[i];
+      setEnviando(r.assets.length > 1 ? `Enviando ${i + 1} de ${r.assets.length}: ${a.name}` : `Enviando ${a.name}`);
+      try {
+        await enviarArquivo({ uri: a.uri, name: a.name, mimeType: a.mimeType });
+      } catch (e: any) {
+        recusados.push(`${a.name}: ${fraseDoErro(e)}`);
+      }
+    }
+    setEnviando(null);
+    await qc.invalidateQueries({ queryKey: ['documents'] });
+    if (recusados.length) Alert.alert(recusados.length > 1 ? 'Alguns não entraram' : 'Não entrou', recusados.join('\n\n'));
+  }
+
+  // ── Ações no cartão ─────────────────────────────────────────────────────
+  function opcoesDoLivro(d: DocSummary) {
+    if (d.status === 'erro') {
+      Alert.alert(d.title, d.status_detalhe || 'Não deu certo preparar este documento.', [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Apagar', style: 'destructive', onPress: () => apagar(d) },
+        { text: 'Tentar de novo', onPress: async () => {
+          try { await tentarDeNovo(d.id); } catch (e) { Alert.alert('Não deu certo', fraseDoErro(e)); }
+          qc.invalidateQueries({ queryKey: ['documents'] });
+        } },
+      ]);
+      return;
+    }
+    if (d.status === 'processando' || d.status === 'acrescentando') {
+      Alert.alert(d.title, (d.status_detalhe || 'Preparando o documento') + '. Ele abre assim que terminar.');
+      return;
+    }
+    Alert.alert(d.title, undefined, [
+      { text: 'Cancelar', style: 'cancel' },
+      ...(Platform.OS === 'ios' ? [{ text: 'Renomear', onPress: () => renomear(d) }] : []),
+      { text: 'Apagar', style: 'destructive' as const, onPress: () => apagar(d) },
+    ]);
+  }
+
+  function renomear(d: DocSummary) {
+    Alert.prompt('Renomear', undefined, async (novo?: string) => {
+      if (!novo?.trim() || novo.trim() === d.title) return;
+      try { await renomearDocumento(d.id, novo.trim()); } catch (e) { Alert.alert('Não deu certo', fraseDoErro(e)); }
+      qc.invalidateQueries({ queryKey: ['documents'] });
+    }, 'plain-text', d.title);
+  }
+
+  function apagar(d: DocSummary) {
+    Alert.alert(`Apagar «${d.title}»?`, 'O livro, o progresso e os marcadores somem da web e do iPhone.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Apagar', style: 'destructive', onPress: async () => {
+        try {
+          await apagarDocumento(d.id);
+          await apagarBaixado(d.id).catch(() => {});
+        } catch (e) { Alert.alert('Não apaguei', fraseDoErro(e)); }
+        qc.invalidateQueries({ queryKey: ['documents'] });
+      } },
+    ]);
+  }
 
   async function atualizar() {
     setAtualizando(true);
@@ -87,12 +172,14 @@ export default function Biblioteca() {
 
   // Em andamento = tem progresso e nao terminou. O mais recente abre a tela.
   const emCurso = (docs ?? [])
+    .filter(d => estaPronto(d))
     .filter(d => (d.current_chunk ?? 0) > 0 && (d.current_chunk ?? 0) < (d.total_chunks ?? 1) - 1)
     .sort((a, b) => String(b.last_read_at ?? '').localeCompare(String(a.last_read_at ?? '')));
   const retomar = emCurso[0];
   const demais = (docs ?? []).filter(d => d.id !== retomar?.id);
 
-  const abrir = (d: DocSummary) => router.push(`/reader/${d.id}` as any);
+  // Só abre o que está pronto; o resto explica o que está acontecendo.
+  const abrir = (d: DocSummary) => (estaPronto(d) ? router.push(`/reader/${d.id}` as any) : opcoesDoLivro(d));
 
   return (
     <SafeAreaView style={estilos.tela} edges={['top', 'left', 'right']}>
@@ -110,10 +197,23 @@ export default function Biblioteca() {
           <View>
             <View style={estilos.topo}>
               <Text style={estilos.tituloGrande} accessibilityRole="header">Biblioteca</Text>
-              <Toque rotulo="Sair da conta" dica="Pede confirmação" onPress={sair} style={estilos.sairBotao}>
-                <IconeSair />
-              </Toque>
+              <View style={estilos.topoAcoes}>
+                <Toque rotulo="Adicionar" dica="Arquivo, fotos de páginas, texto ou link"
+                  onPress={() => setAdicionarAberto(true)} style={estilos.adicionarBotao}>
+                  <IconeMais />
+                </Toque>
+                <Toque rotulo="Sair da conta" dica="Pede confirmação" onPress={sair} style={estilos.sairBotao}>
+                  <IconeSair />
+                </Toque>
+              </View>
             </View>
+
+            {enviando ? (
+              <View style={estilos.faixa} accessibilityLiveRegion="polite">
+                <ActivityIndicator color={ACENTO_} />
+                <Text numberOfLines={2} style={estilos.faixaTexto}>{enviando}</Text>
+              </View>
+            ) : null}
 
             {isLoading && !docs ? <Esqueleto /> : null}
 
@@ -134,10 +234,21 @@ export default function Biblioteca() {
         ListEmptyComponent={
           erroDeRede ? (
             <View style={estilos.vazio}>
-              <Text style={estilos.vazioTitulo}>Não consegui carregar</Text>
+              <Text style={estilos.vazioTitulo}>Sem conexão</Text>
               <Text style={estilos.vazioTexto}>
-                Seus livros estão salvos no servidor — só a conexão falhou agora.
+                {baixados.length
+                  ? 'Seus livros estão salvos no servidor. Os baixados abaixo tocam sem internet.'
+                  : 'Seus livros estão salvos no servidor — só a conexão falhou agora.'}
               </Text>
+              {baixados.map(m => (
+                <Toque key={m.docId} rotulo={`Abrir ${m.titulo}, baixado`} onPress={() => router.push(`/reader/${m.docId}` as any)}
+                  style={estilos.baixadoLinha} alvoMinimo={false}>
+                  <Text numberOfLines={1} style={estilos.baixadoTitulo}>{m.titulo}</Text>
+                  <Text style={estilos.baixadoMeta}>
+                    {Object.keys(m.trechos).length === m.total ? 'Baixado inteiro' : `${Object.keys(m.trechos).length} de ${m.total} trechos`}
+                  </Text>
+                </Toque>
+              ))}
               <Toque rotulo="Tentar de novo" onPress={atualizar} style={estilos.vazioBotao} alvoMinimo={false}>
                 <Text style={estilos.vazioBotaoTexto}>Tentar de novo</Text>
               </Toque>
@@ -146,16 +257,35 @@ export default function Biblioteca() {
             <View style={estilos.vazio}>
               <Text style={estilos.vazioTitulo}>Sua biblioteca está vazia</Text>
               <Text style={estilos.vazioTexto}>
-                Envie um PDF em echo.hovio.com.br e ele aparece aqui.
+                Adicione um PDF, um livro digital, fotos das páginas de um livro físico, um texto ou um link.
               </Text>
-              <Toque rotulo="Procurar livros novos" onPress={atualizar} style={estilos.vazioBotao} alvoMinimo={false}>
-                <Text style={estilos.vazioBotaoTexto}>Procurar de novo</Text>
+              <Toque rotulo="Adicionar" onPress={() => setAdicionarAberto(true)} style={estilos.vazioBotao} alvoMinimo={false}>
+                <Text style={estilos.vazioBotaoTexto}>Adicionar</Text>
               </Toque>
             </View>
           ) : null
         }
-        renderItem={({ item }) => <CartaoLivro item={item} onPress={() => abrir(item)} />}
+        renderItem={({ item }) => (
+          <CartaoLivro item={item} onPress={() => abrir(item)} onLongPress={() => opcoesDoLivro(item)} />
+        )}
       />
+
+      <Folha aberta={adicionarAberto} titulo="Adicionar" aoFechar={() => setAdicionarAberto(false)}>
+        <LinhaFolha texto="Fotografar páginas" aviso="Livro físico: o texto é lido da foto"
+          ativo={false} onPress={() => { setAdicionarAberto(false); router.push('/fotos?origem=camera'); }} />
+        <LinhaFolha texto="Fotos da galeria" aviso="Páginas já fotografadas, na ordem que você tocar"
+          ativo={false} onPress={() => { setAdicionarAberto(false); router.push('/fotos?origem=galeria'); }} />
+        <LinhaFolha texto="Arquivo" aviso="PDF, EPUB, Word, TXT — do iPhone, iCloud, Drive, OneDrive ou Dropbox"
+          ativo={false} onPress={() => {
+            setAdicionarAberto(false);
+            // 🚨 O seletor do iOS não abre enquanto a folha (Modal) ainda sai de cena.
+            setTimeout(() => escolherArquivos().catch((e) => { setEnviando(null); Alert.alert('Não deu certo', fraseDoErro(e)); }), 380);
+          }} />
+        <LinhaFolha texto="Colar texto" aviso="Um artigo, um e-mail, qualquer texto"
+          ativo={false} onPress={() => { setAdicionarAberto(false); router.push('/adicionar?modo=texto'); }} />
+        <LinhaFolha texto="Link" aviso="Página da web ou arquivo compartilhado"
+          ativo={false} onPress={() => { setAdicionarAberto(false); router.push('/adicionar?modo=link'); }} />
+      </Folha>
 
       {/* 🚨 Todo item leva a um destino REAL. Item de menu que nao vai a lugar
           nenhum e' beco — e e' o que o proprio `validar_fluxo.py` proibe. */}
@@ -259,7 +389,7 @@ function CartaoRetomar({ item, onPress }: { item: DocSummary; onPress: () => voi
 
         <View style={estilos.retomarCorpo}>
           <Text numberOfLines={2} style={estilos.retomarTitulo}>{item.title}</Text>
-          <Text style={estilos.retomarMeta}>{pct}% lido · {item.total_pages} páginas</Text>
+          <Text style={estilos.retomarMeta}>{pct}% lido · {paginas(item.total_pages)}</Text>
           <View style={estilos.retomarBarra}>
             <Progresso fracao={f} cor={ACENTO_} fundo={c.border} altura={4} />
           </View>
@@ -271,25 +401,44 @@ function CartaoRetomar({ item, onPress }: { item: DocSummary; onPress: () => voi
 }
 
 // ── Cartao da grade ───────────────────────────────────────────────────────
-function CartaoLivro({ item, onPress }: { item: DocSummary; onPress: () => void }) {
+function CartaoLivro({ item, onPress, onLongPress }: {
+  item: DocSummary; onPress: () => void; onLongPress: () => void;
+}) {
   const c = useTema();
   const ACENTO_ = useAcento();
   const estilos = useMemo(() => criarEstilos(c, ACENTO_), [c, ACENTO_]);
   const [semCapa, setSemCapa] = useState(false);
   const f = (item.current_chunk ?? 0) / Math.max(1, (item.total_chunks ?? 1) - 1);
   const comecou = (item.current_chunk ?? 0) > 0;
+  const preparando = item.status === 'processando' || item.status === 'acrescentando';
+  const falhou = item.status === 'erro';
+  // Capa só existe depois de pronto: pedir antes é 404 e o cartão piscaria.
+  const temCapa = !preparando && !falhou && !semCapa;
+
+  const rotulo = falhou ? `${item.title}. Não deu certo: ${item.status_detalhe || ''}. Toque para ver as opções.`
+    : preparando ? `${item.title}. ${item.status_detalhe || 'Preparando'}.`
+    : comecou ? `${item.title}, ${Math.round(f * 100)} por cento lido` : item.title;
 
   return (
     <Toque
-      rotulo={comecou ? `${item.title}, ${Math.round(f * 100)} por cento lido` : item.title}
+      rotulo={rotulo}
+      dica={!preparando && !falhou ? 'Toque e segure para renomear ou apagar' : undefined}
       onPress={onPress}
+      onLongPress={onLongPress}
       escala={0.97}
       alvoMinimo={false}
       style={estilos.cartao}
     >
       <View style={estilos.cartaoInterior}>
         <View style={estilos.capa}>
-          {semCapa ? (
+          {preparando || falhou ? (
+            <View style={[estilos.capaVazia, estilos.capaEstado]}>
+              {preparando ? <ActivityIndicator color="white" /> : <Text style={estilos.capaErroSinal}>!</Text>}
+              <Text numberOfLines={4} style={estilos.capaEstadoTexto}>
+                {falhou ? (item.status_detalhe || 'Não deu certo') : (item.status_detalhe || 'Preparando')}
+              </Text>
+            </View>
+          ) : !temCapa ? (
             <View style={estilos.capaVazia}>
               <Text numberOfLines={4} style={estilos.capaVaziaTexto}>{item.title}</Text>
             </View>
@@ -309,11 +458,25 @@ function CartaoLivro({ item, onPress }: { item: DocSummary; onPress: () => void 
           ) : null}
         </View>
         <Text numberOfLines={2} style={estilos.cartaoTitulo}>{item.title}</Text>
-        <Text style={estilos.cartaoMeta}>
-          {comecou ? `${Math.round(f * 100)}% · ` : ''}{item.total_pages} páginas
+        <Text style={[estilos.cartaoMeta, falhou && estilos.cartaoMetaErro]}>
+          {falhou ? 'Toque para ver as opções'
+            : preparando ? (item.status === 'acrescentando' ? 'Acrescentando páginas' : 'Preparando')
+            : `${comecou ? `${Math.round(f * 100)}% · ` : ''}${paginas(item.total_pages)}`}
         </Text>
       </View>
     </Toque>
+  );
+}
+
+const paginas = (n: number) => `${n} ${n === 1 ? 'página' : 'páginas'}`;
+
+function IconeMais() {
+  const c = useTema();
+  return (
+    <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke={c.ink}
+      strokeWidth={2.2} strokeLinecap="round">
+      <Path d="M12 5v14M5 12h14" />
+    </Svg>
   );
 }
 
@@ -339,6 +502,16 @@ const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
   },
   tituloGrande: { ...tipo.tituloGrande, color: c.ink },
   sairBotao: { width: 44, height: 44, alignItems: 'flex-end', justifyContent: 'center' },
+  topoAcoes: { flexDirection: 'row', alignItems: 'center', gap: espaco.micro },
+  adicionarBotao: {
+    width: 44, height: 44, borderRadius: 22, backgroundColor: c.cloud,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  faixa: {
+    flexDirection: 'row', alignItems: 'center', gap: espaco.medio,
+    backgroundColor: c.white, borderRadius: raio.medio, padding: espaco.medio, marginBottom: espaco.padrao,
+  },
+  faixaTexto: { ...tipo.subtitulo, color: c.ink, flex: 1 },
 
   osso: { backgroundColor: c.cloud, borderRadius: raio.pequeno, width: '100%' },
   esqueletoGrade: { flexDirection: 'row', gap: espaco.padrao },
@@ -379,9 +552,19 @@ const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
   capaImagem: { width: '100%', height: '100%' },
   capaVazia: { flex: 1, backgroundColor: c.charcoal, padding: espaco.medio, justifyContent: 'flex-end' },
   capaVaziaTexto: { ...tipo.nota, fontWeight: '700', color: 'white' },
+  capaEstado: { justifyContent: 'center', alignItems: 'center', gap: espaco.pequeno },
+  capaEstadoTexto: { ...tipo.legenda, color: 'rgba(255,255,255,0.85)', textAlign: 'center' },
+  capaErroSinal: { ...tipo.titulo2, color: perigo },
   capaBarra: { position: 'absolute', left: espaco.pequeno, right: espaco.pequeno, bottom: espaco.pequeno },
   cartaoTitulo: { ...tipo.subtitulo, fontWeight: '600', color: c.ink },
   cartaoMeta: { ...tipo.nota, color: c.slate, marginTop: 2 },
+  cartaoMetaErro: { color: perigo },
+  baixadoLinha: {
+    alignSelf: 'stretch', backgroundColor: c.white, borderRadius: raio.medio,
+    paddingVertical: espaco.medio, paddingHorizontal: espaco.padrao,
+  },
+  baixadoTitulo: { ...tipo.destaque, color: c.ink },
+  baixadoMeta: { ...tipo.nota, color: c.slate, marginTop: 2 },
 
   // vazio
   vazio: { alignItems: 'center', paddingTop: espaco.heroi, paddingHorizontal: espaco.ar, gap: espaco.medio },

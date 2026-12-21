@@ -29,11 +29,40 @@ os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 def sem_comentarios(t):
     """🚨 Comentario nao e' codigo. A v1 acusou um `<Pressable>` que so'
-    existia dentro de um bloco explicativo."""
-    t = re.sub(r"/\*[\s\S]*?\*/", "", t)
-    t = re.sub(r"^\s*//.*$", "", t, flags=re.M)
-    t = re.sub(r"\{/\*[\s\S]*?\*/\}", "", t)
-    return t
+    existia dentro de um bloco explicativo.
+
+    🚨 E texto entre aspas nao e' comentario: a versao por regex lia o
+    `'*/*'` do seletor de arquivo como inicio de bloco e apagava o codigo
+    ate' o proximo `*/` — a biblioteca «perdeu» as navegacoes para o leitor,
+    para as fotos e para o texto, e o mapa saiu incompleto sem acusar nada.
+    Agora e' um leitor de caracteres que conhece aspas simples, duplas e
+    crase (o `${...}` de dentro da crase entra como texto, o que basta aqui).
+    """
+    saida, i, n = [], 0, len(t)
+    while i < n:
+        ch = t[i]
+        if ch in "'\"`":
+            j = i + 1
+            while j < n and t[j] != ch:
+                if t[j] == "\\":
+                    j += 1
+                elif ch != "`" and t[j] == "\n":
+                    break               # aspas soltas (ex.: apostrofo em JSX) nao atravessam linha
+                j += 1
+            saida.append(t[i:j + 1])
+            i = j + 1
+        elif t.startswith("/*", i):
+            fim = t.find("*/", i + 2)
+            fim = n if fim < 0 else fim + 2
+            saida.append("\n" * t.count("\n", i, fim))   # mantem as linhas
+            i = fim
+        elif t.startswith("//", i) and (i == 0 or t[i - 1] != ":"):
+            fim = t.find("\n", i)
+            i = n if fim < 0 else fim
+        else:
+            saida.append(ch)
+            i += 1
+    return re.sub(r"\{\s*\}", "", "".join(saida))
 
 
 # 🚨 No Windows o glob devolve barra invertida. Sem normalizar, o proprio
@@ -137,8 +166,11 @@ def v_navegacao():
         ROTA.setdefault(r, f)
     grafo, volta = [], set()
     for p, t in FONTE.items():
-        for m in re.finditer(r"router\.(push|replace)\(\s*[`'\"]?([^`'\")]+)", t):
-            d = m.group(2).split("$")[0]
+        # Duas formas de destino: a string (`'/fotos?origem=camera'`, `/reader/${id}`)
+        # e o objeto do expo-router (`{ pathname: '/ia/[id]', params }`).
+        # 🚨 A query (`?…`) não faz parte da rota: `/fotos?x=1` é a tela /fotos.
+        for m in re.finditer(r"router\.(push|replace)\(\s*(?:\{\s*pathname:\s*)?[`'\"]?([^`'\")]+)", t):
+            d = m.group(2).split("$")[0].split("?")[0]
             d = "/" if d.strip() in ("/", "") else "/" + d.strip("/").split("/")[0]
             grafo.append((p, m.group(1), d))
         if "router.back()" in t:

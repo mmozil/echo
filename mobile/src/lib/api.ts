@@ -1,5 +1,6 @@
 // Cliente API do Echo — fala com FastAPI em https://echo.hovio.com.br
 import axios from 'axios';
+import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { router } from 'expo-router';
 
@@ -87,7 +88,16 @@ export type DocSummary = {
   // 🚨 `list_documents` (src/database.py) ja' devolve os dois; o app
   //    ignorava e mostrava os livros todos iguais.
   last_read_at?: string;
+  // Desde 21/12/2026 o livro nasce no servidor ANTES de estar pronto: o envio
+  // responde na hora e o trabalho (OCR, conversão) roda em segundo plano.
+  status?: EstadoDoc;
+  status_detalhe?: string;
+  progresso_atual?: number;
+  progresso_total?: number;
+  origem?: string;
 };
+
+export type EstadoDoc = 'processando' | 'acrescentando' | 'pronto' | 'erro';
 
 export type Chunk = {
   index: number;
@@ -105,9 +115,96 @@ export type DocDetail = {
   audio_total: number;
 };
 
+// 🚨 Sem `estado=todos` o servidor esconde o que não está pronto — de
+//    propósito, para o app ANTIGO não abrir um livro sem trechos. Este app
+//    mostra o andamento, então pede tudo.
 export async function listDocuments(): Promise<DocSummary[]> {
-  const r = await api.get('/api/documents');
+  const r = await api.get('/api/documents', { params: { estado: 'todos' } });
   return r.data.documents || [];
+}
+
+export const estaPronto = (d?: Pick<DocSummary, 'status'>) => !d?.status || d.status === 'pronto';
+
+// === Entrada de documentos ===
+// Arquivo vindo do seletor do iPhone (Arquivos, Drive, OneDrive, Dropbox) ou
+// da câmera/galeria. O React Native monta o multipart a partir do `uri`.
+export type ArquivoLocal = { uri: string; name: string; mimeType?: string | null };
+
+const ENVIO = { timeout: 180_000 };   // fotos de um livro inteiro sobem devagar no 4G
+
+async function formulario(campo: 'file' | 'files', arquivos: ArquivoLocal[], titulo?: string) {
+  const fd = new FormData();
+  for (const a of arquivos) {
+    const tipoArq = a.mimeType || 'application/octet-stream';
+    if (Platform.OS === 'web') {
+      // 🚨 No navegador o FormData só aceita Blob: o objeto {uri, name, type}
+      //    é do React Native e viraria o texto «[object Object]» (422 no servidor).
+      const blob = await (await fetch(a.uri)).blob();
+      fd.append(campo, new File([blob], a.name, { type: a.mimeType || blob.type || tipoArq }));
+    } else {
+      fd.append(campo, { uri: a.uri, name: a.name, type: tipoArq } as any);
+    }
+  }
+  if (titulo?.trim()) fd.append('titulo', titulo.trim());
+  return fd;
+}
+
+// No iPhone o React Native põe a fronteira (boundary) do multipart sozinho;
+// no navegador quem põe é o próprio navegador — e só se o cabeçalho vier vazio.
+const CABECALHO_ENVIO = Platform.OS === 'web' ? undefined : { 'Content-Type': 'multipart/form-data' };
+
+/** Um arquivo = um livro. Várias FOTOS = um livro só, na ordem dada. */
+export async function enviarArquivo(arquivo: ArquivoLocal, titulo?: string) {
+  const r = await api.post('/api/documents', await formulario('file', [arquivo], titulo), {
+    ...ENVIO, headers: CABECALHO_ENVIO,
+  });
+  return r.data as { id: string; status: EstadoDoc };
+}
+
+export async function enviarFotos(fotos: ArquivoLocal[], titulo?: string) {
+  const r = await api.post('/api/documents', await formulario('files', fotos, titulo), {
+    ...ENVIO, headers: CABECALHO_ENVIO,
+  });
+  return r.data as { id: string; status: EstadoDoc };
+}
+
+/** Fotos novas entram no FIM de um livro que já existe. */
+export async function acrescentarFotos(docId: string, fotos: ArquivoLocal[]) {
+  const r = await api.post(`/api/documents/${docId}/paginas`, await formulario('files', fotos), {
+    ...ENVIO, headers: CABECALHO_ENVIO,
+  });
+  return r.data as { id: string; status: EstadoDoc };
+}
+
+export async function enviarLink(url: string, titulo?: string) {
+  const r = await api.post('/api/documents/link', { url: url.trim(), titulo: titulo?.trim() || '' });
+  return r.data as { id: string; status: EstadoDoc };
+}
+
+export async function enviarTexto(texto: string, titulo?: string) {
+  const r = await api.post('/api/documents/texto', { texto, titulo: titulo?.trim() || '' });
+  return r.data as { id: string; status: EstadoDoc };
+}
+
+export async function tentarDeNovo(docId: string) {
+  return (await api.post(`/api/documents/${docId}/tentar-de-novo`)).data;
+}
+
+export async function renomearDocumento(docId: string, titulo: string) {
+  return (await api.put(`/api/documents/${docId}`, { title: titulo })).data;
+}
+
+export async function apagarDocumento(docId: string) {
+  return (await api.delete(`/api/documents/${docId}`)).data;
+}
+
+/** A frase que o servidor escreveu para o erro — nunca o código cru. */
+export function fraseDoErro(e: any, padrao = 'Não deu certo. Tente de novo.'): string {
+  const d = e?.response?.data?.detail;
+  if (typeof d === 'string' && d.trim()) return d;
+  if (Array.isArray(d) && d[0]?.msg) return String(d[0].msg);
+  if (!e?.response) return 'Sem conexão com o servidor. Confira a internet e tente de novo.';
+  return padrao;
 }
 
 export async function getDocument(id: string): Promise<DocDetail> {
@@ -123,13 +220,26 @@ export async function getToc(docId: string): Promise<TocItem[]> {
 }
 
 // === Vozes ===
-// As três pt-BR do Edge. A escolhida fica na CONTA (users.voice), então o
-// app e a web mostram a mesma voz — localStorage não atravessaria aparelho.
-export type Voz = { name: string; label: string; gender: string; locale: string };
+// Português e mais cinco idiomas. A escolhida fica na CONTA (users.voice),
+// então o app e a web mostram a mesma voz — localStorage não atravessaria
+// aparelho. `idioma` é o nome legível do grupo («Inglês (EUA)»).
+export type Voz = { name: string; label: string; gender: string; locale: string; idioma?: string; aviso?: string };
 
 export async function getVoices(): Promise<{ voices: Voz[]; selected: string }> {
-  const r = await api.get('/api/voices', { params: { language: 'pt-BR' } });
+  const r = await api.get('/api/voices', { params: { language: 'todas' } });
   return { voices: r.data.voices || [], selected: r.data.selected };
+}
+
+/** Vozes em grupos por idioma, português primeiro (a ordem do servidor). */
+export function vozesPorIdioma(vozes: Voz[]): Array<{ idioma: string; vozes: Voz[] }> {
+  const grupos: Array<{ idioma: string; vozes: Voz[] }> = [];
+  for (const v of vozes) {
+    const nome = v.idioma || v.locale || 'Outras';
+    let g = grupos.find(x => x.idioma === nome);
+    if (!g) { g = { idioma: nome, vozes: [] }; grupos.push(g); }
+    g.vozes.push(v);
+  }
+  return grupos;
 }
 
 export async function saveVoice(voice: string) {
@@ -195,4 +305,77 @@ export type Achado = {
 export async function buscarNoLivro(docId: string, q: string): Promise<Achado[]> {
   const r = await api.get(`/api/documents/${docId}/search`, { params: { q } });
   return (r.data?.results || []) as Achado[];
+}
+
+
+// === Marcadores ===
+// Formato lido em src/database.py (tabela `marcadores`): a página é `pagina`.
+export type Marcador = {
+  id: string;
+  document_id: string;
+  chunk_index: number;
+  pagina: number;
+  trecho: string;
+  nota: string;
+  created_at?: string;
+  documento?: string;   // só na lista geral (/api/marcadores)
+};
+
+export async function listarMarcadores(docId: string): Promise<Marcador[]> {
+  return (await api.get(`/api/documents/${docId}/marcadores`)).data.marcadores || [];
+}
+
+export async function criarMarcador(docId: string, chunkIndex: number, nota = ''): Promise<Marcador> {
+  return (await api.post(`/api/documents/${docId}/marcadores`, { chunk_index: chunkIndex, nota })).data;
+}
+
+export async function editarMarcador(id: string, nota: string) {
+  return (await api.put(`/api/marcadores/${id}`, { nota })).data;
+}
+
+export async function apagarMarcador(id: string) {
+  return (await api.delete(`/api/marcadores/${id}`)).data;
+}
+
+// === IA ===
+// Desligada no servidor até haver chave: aí as rotas dão 503 com frase, e a
+// tela mostra a frase. `escopo` = 'livro' ou 'paginas:A-B'.
+export type TipoIa = 'resumo' | 'quiz' | 'podcast';
+// Formato lido em main.py (`_ia_gerar`): o resultado vem ACHATADO junto do
+// status — resumo traz `texto`, quiz traz `perguntas`, podcast traz `falas`.
+export type PerguntaQuiz = { pergunta: string; opcoes: string[]; correta: number; explicacao: string; pagina: number };
+export type ResultadoIa = {
+  status: 'vazio' | 'gerando' | 'pronto' | 'erro';
+  erro?: string;
+  texto?: string;
+  perguntas?: PerguntaQuiz[];
+  titulo?: string;
+  falas?: Array<{ quem: string; texto: string }>;
+  duracao_ms?: number;
+};
+
+export async function iaStatus(): Promise<{ ligada: boolean; modelo: string }> {
+  return (await api.get('/api/ia/status')).data;
+}
+
+export async function iaLer(docId: string, tipoIa: TipoIa, escopo: string): Promise<ResultadoIa> {
+  return (await api.get(`/api/documents/${docId}/ia/${tipoIa}`, { params: { escopo } })).data;
+}
+
+export async function iaGerar(docId: string, tipoIa: TipoIa, escopo: string, refazer = false): Promise<ResultadoIa> {
+  return (await api.post(`/api/documents/${docId}/ia/${tipoIa}`, { escopo, refazer })).data;
+}
+
+export type RespostaIa = { resposta: string; paginas: number[]; no_livro: boolean };
+
+export async function iaPerguntar(
+  docId: string, pergunta: string, escopo: string,
+  historico: Array<{ pergunta: string; resposta: string }> = [],
+): Promise<RespostaIa> {
+  const r = await api.post(`/api/documents/${docId}/ia/perguntar`, { pergunta, escopo, historico }, { timeout: 180_000 });
+  return r.data;
+}
+
+export function podcastUrl(docId: string, escopo: string) {
+  return `${API_BASE}/api/documents/${docId}/ia/podcast.mp3?escopo=${encodeURIComponent(escopo)}`;
 }

@@ -123,6 +123,14 @@ export function LinhaFolha({ texto, aviso, direita, ativo, onPress, recuo = 0, s
   );
 }
 
+/** Cabeçalho de grupo dentro de uma folha (ex.: o idioma, na lista de vozes). */
+export function GrupoFolha({ texto }: { texto: string }) {
+  const c = useTema();
+  const ac = useAcento();
+  const estilos = useMemo(() => criarEstilos(c, ac), [c, ac]);
+  return <Text style={estilos.grupo} accessibilityRole="header">{texto}</Text>;
+}
+
 function Check() {
   const ACENTO = useAcento();
   return (
@@ -171,4 +179,8 @@ const criarEstilos = (c: Paleta, ac: string) => StyleSheet.create({
   // 🚨 14pt nao existe na escala do iOS. Footnote = 13/18.
   linhaDireita: { ...tipo.nota, color: c.mist, fontVariant: ['tabular-nums'] },
   linhaDireitaAtiva: { color: ac, fontWeight: '700' },
+  grupo: {
+    ...tipo.legenda, fontWeight: '600', color: c.slate,
+    paddingHorizontal: espaco.medio, paddingTop: espaco.padrao, paddingBottom: espaco.micro,
+  },
 });

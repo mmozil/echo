@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { View, Text, TextInput, Pressable, ActivityIndicator, KeyboardAvoidingView, Platform, Alert, StyleSheet } from 'react-native';
 import { router } from 'expo-router';
-import { login } from '@/lib/api';
+import { login, fraseDoErro } from '@/lib/api';
 import { EchoLogo } from '@/components/EchoLogo';
 import { tipo, espaco, raio, useTema, type Paleta } from '@/lib/theme';
 
@@ -12,14 +12,29 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
+  // 🚨 21/12/2026: o dono não conseguia entrar e a tela só dizia «Erro». Sem
+  //    saber se era a senha, a rede ou o servidor, não há o que fazer. Cada
+  //    causa tem a sua frase.
   async function onSubmit() {
-    if (!email || !password) return;
+    if (!email.trim() || !password) {
+      Alert.alert('Faltou preencher', 'Escreva o e-mail e a senha.');
+      return;
+    }
     setLoading(true);
     try {
-      await login(email.trim(), password);
+      await login(email.trim().toLowerCase(), password);
       router.replace('/');
     } catch (e: any) {
-      Alert.alert('Erro', e?.response?.data?.detail || 'Email ou senha incorretos');
+      const st = e?.response?.status;
+      if (!e?.response) {
+        Alert.alert('Sem conexão', 'Não consegui falar com o servidor. Confira a internet e tente de novo.');
+      } else if (st === 401 || st === 400) {
+        Alert.alert('E-mail ou senha incorretos', 'Confira as letras maiúsculas e minúsculas da senha.');
+      } else if (st === 429) {
+        Alert.alert('Muitas tentativas', 'Espere um minuto e tente de novo.');
+      } else {
+        Alert.alert('Não deu certo', fraseDoErro(e, 'O servidor não respondeu como devia. Tente de novo.'));
+      }
     } finally {
       setLoading(false);
     }
@@ -40,7 +55,10 @@ export default function Login() {
           value={email}
           onChangeText={setEmail}
           autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
           keyboardType="email-address"
+          textContentType="username"
           autoComplete="email"
           placeholder="seu@email.com"
           placeholderTextColor={c.mist}
@@ -52,6 +70,10 @@ export default function Login() {
           value={password}
           onChangeText={setPassword}
           secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          textContentType="password"
           autoComplete="password"
           placeholder="••••••••"
           placeholderTextColor={c.mist}

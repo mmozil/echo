@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, useCallback, useMemo, memo } from 'react';
 import {
   View, Text, Pressable, ActivityIndicator, FlatList, ScrollView,
-  Dimensions, Alert, StyleSheet, } from 'react-native';
+  Dimensions, Alert, Platform, StyleSheet, } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams, router } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import TrackPlayer, {
   State,
   usePlaybackState,
@@ -19,12 +19,21 @@ import { tipo, espaco, raio, useTema, type Paleta } from '@/lib/theme';
 import {
   ensurePlayerSetup, loadAndPlay, play as tpPlay, pause as tpPause,
   jumpBy, seekTo as tpSeek, setRate as tpSetRate, definirAvanco,
+  tocandoAvulso, pararAvulso, posicaoAntesDoAvulso,
+  ligarTimer, ouvirTimer, timerAtual, pararSeFimDoCapitulo, type Timer,
 } from '@/lib/player';
 import {
   getDocument, getChunkAudio, getPageWords, getToc, saveProgress,
   audioUrl, pageImageUrl, coverUrl, authHeaders, getVoices, saveVoice,
-  type Chunk, type TocItem, type Voz,
+  listarMarcadores, criarMarcador, editarMarcador, apagarMarcador,
+  renomearDocumento, fraseDoErro,
+  type Chunk, type Voz, type Marcador,
 } from '@/lib/api';
+import { mapearSumario, capituloDoTrecho, faixaDoCapitulo } from '@/lib/capitulo';
+import {
+  trechoLocal, guardarDetalhe, lerManifesto, baixarLivro, ouvirDownload,
+  baixandoAgora, cancelarDownload, apagarBaixado, estadoDoLivro, type EstadoBaixado,
+} from '@/lib/offline';
 import {
   buildSentenceD, findNearestWord, sentenceRange,
   findBoundaryByWordSequence, findBoundaryByWordSequenceScored,
@@ -45,6 +54,14 @@ const norm = (s: string) =>
   (s || '').toLowerCase().replace(/[.,;:!?"'()\[\]\-—–“”‘’]/g, '').replace(/\s+/g, ' ').trim();
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 
+// 🚨 O iOS não apresenta um alerta (nem o seletor de arquivo) enquanto um
+//    Modal está saindo de cena: a chamada some sem erro. Toda ação que nasce
+//    numa folha espera a folha fechar antes de abrir o próximo diálogo.
+const depoisDeFechar = (fn: () => void) => setTimeout(fn, 380);
+
+// Erro sem resposta do servidor = sem rede (axios não preenche `response`).
+const semResposta = (e: any) => !e?.response;
+
 export default function Reader() {
   const c = useTema();
   const styles = useMemo(() => criarEstilos(c), [c]);
@@ -53,16 +70,56 @@ export default function Reader() {
   const insets = useSafeAreaInsets();
   const bottomPad = PLAYER_H + insets.bottom + 16;
 
-  const { data, isLoading } = useQuery({
+  const qc = useQueryClient();
+  // Sem rede, o livro BAIXADO abre do manifesto guardado no aparelho.
+  const [semRede, setSemRede] = useState(false);
+
+  const { data, isLoading, error: erroDoLivro } = useQuery({
     queryKey: ['document', docId],
-    queryFn: () => getDocument(docId),
+    queryFn: async () => {
+      try {
+        const d = await getDocument(docId);
+        setSemRede(false);
+        return d;
+      } catch (e: any) {
+        if (!semResposta(e)) throw e;
+        const m = await lerManifesto(docId);
+        if (m?.detalhe) { setSemRede(true); return m.detalhe; }
+        throw e;
+      }
+    },
+    // Páginas novas entrando no fim: o livro segue aberto e cresce sozinho.
+    refetchInterval: (q) => (q.state.data?.document?.status === 'acrescentando' ? 3000 : false),
   });
 
-  // TOC pra mostrar nome do capítulo no player
+  // Sumário: nome do capítulo no player, timer «fim do capítulo» e escopo da IA
   const { data: toc } = useQuery({
     queryKey: ['toc', docId],
-    queryFn: () => getToc(docId),
+    queryFn: async () => {
+      try {
+        return await getToc(docId);
+      } catch (e: any) {
+        if (!semResposta(e)) throw e;
+        const m = await lerManifesto(docId);
+        if (m?.sumario) return m.sumario;
+        throw e;
+      }
+    },
   });
+
+  const { data: marcadores } = useQuery({
+    queryKey: ['marcadores', docId],
+    queryFn: () => listarMarcadores(docId),
+    enabled: !semRede,
+  });
+
+  // 🚨 O capítulo sai do TRECHO, não da página: dois capítulos curtos cabem
+  //    na mesma página de um livro que o Echo diagramou (src/lib/capitulo.ts).
+  const mapa = useMemo(() => mapearSumario(toc, data?.chunks), [toc, data?.chunks]);
+  const capituloDe = useCallback(
+    (idx: number) => capituloDoTrecho(toc, data?.chunks, mapa, idx),
+    [toc, data?.chunks, mapa],
+  );
 
   const [viewMode, setViewMode] = useState<ViewMode>('pdf');
   const [tocOpen, setTocOpen] = useState(false);
@@ -91,6 +148,49 @@ export default function Reader() {
   const userScrollingRef = useRef(false);
   const userScrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playSeqRef = useRef(0);
+  // Ponto de retomada dentro do trecho para o próximo play: a posição salva
+  // ao abrir o livro, ou onde o livro estava quando o podcast da IA entrou.
+  const retomarMsRef = useRef<number | null>(null);
+
+  const [maisAberto, setMaisAberto] = useState(false);
+  const [marcAberto, setMarcAberto] = useState(false);
+  const [timer, setTimer] = useState<Timer>(timerAtual());
+  const [baixado, setBaixado] = useState<EstadoBaixado>(null);
+  const [baixando, setBaixando] = useState<{ feitos: number; total: number } | null>(null);
+
+  useEffect(() => ouvirTimer(setTimer), []);
+
+  // Download para ouvir sem internet — o andamento chega por aqui mesmo se a
+  // tela tiver sido fechada e reaberta no meio.
+  useEffect(() => {
+    estadoDoLivro(docId).then(setBaixado).catch(() => {});
+    if (baixandoAgora() === docId) setBaixando({ feitos: 0, total: 0 });
+    return ouvirDownload((id, feitos, total, fim) => {
+      if (id !== docId) return;
+      if (fim) {
+        setBaixando(null);
+        estadoDoLivro(docId).then(setBaixado).catch(() => {});
+      } else {
+        setBaixando({ feitos, total });
+      }
+    });
+  }, [docId]);
+
+  // Com rede, o detalhe e o sumário vão para o manifesto do livro baixado:
+  // é o que abre o livro quando a rede cair.
+  useEffect(() => {
+    if (data && !semRede) guardarDetalhe(docId, data, toc).catch(() => {});
+  }, [data, toc, semRede, docId]);
+
+  // Voltando do podcast da IA: o player está com outro áudio (ou vazio), e o
+  // livro recarrega no próximo play, no ponto em que estava.
+  useFocusEffect(useCallback(() => {
+    if (tocandoAvulso()) {
+      pararAvulso().catch(() => {});
+      if (soundChunkIdxRef.current >= 0) retomarMsRef.current = posicaoAntesDoAvulso();
+      soundChunkIdxRef.current = -1;
+    }
+  }, []));
 
   // Inicializa o TrackPlayer uma vez (lockscreen + bg audio)
   useEffect(() => {
@@ -99,7 +199,7 @@ export default function Reader() {
 
   // Atualiza chunkDur com a duração real quando o áudio carrega
   useEffect(() => {
-    if (progress.duration > 0 && soundChunkIdxRef.current >= 0) {
+    if (progress.duration > 0 && soundChunkIdxRef.current >= 0 && !tocandoAvulso()) {
       chunkDur.current[soundChunkIdxRef.current] = progress.duration * 1000;
     }
   }, [progress.duration]);
@@ -107,6 +207,9 @@ export default function Reader() {
   useEffect(() => {
     if (data?.progress?.current_chunk != null) {
       setChunkIdx(data.progress.current_chunk);
+      // A posição DENTRO do trecho já era salva a cada 10 s, mas o play
+      // começava do zero do trecho: quem fechou no meio reouvia o começo.
+      retomarMsRef.current = data.progress.position_ms || 0;
     }
   }, [data?.document?.id]);
 
@@ -183,26 +286,24 @@ export default function Reader() {
     const seq = ++playSeqRef.current;
     setIsLoadingAudio(true);
     try {
-      const audio = await getChunkAudio(docId, idx, voiceRef.current);
+      // Baixado nesta voz? Toca do aparelho — com ou sem rede.
+      const local = await trechoLocal(docId, idx, voiceRef.current);
+      const audio = local ? null : await getChunkAudio(docId, idx, voiceRef.current);
       if (seq !== playSeqRef.current) return;
-      setBoundaries(audio.boundaries);
+      setBoundaries(local ? local.marcas : audio!.boundaries);
 
       const chunk = data.chunks[idx];
-      const chapterName = (() => {
-        if (!toc?.length || !chunk) return `Trecho ${idx + 1}`;
-        for (let i = toc.length - 1; i >= 0; i--) {
-          if (toc[i].page <= chunk.page) return toc[i].title;
-        }
-        return `Página ${chunk.page}`;
-      })();
+      const cap = capituloDe(idx);
+      const chapterName = cap >= 0 && toc ? toc[cap].title
+        : chunk ? `Página ${chunk.page}` : `Trecho ${idx + 1}`;
 
       await loadAndPlay(
         {
-          url: audioUrl(audio.audio_url),
+          url: local ? local.uri : audioUrl(audio!.audio_url),
           title: chapterName,
           artist: data.document.title,
           artwork: coverUrl(data.document.id).uri,
-          headers: authHeaders(),
+          headers: local ? undefined : authHeaders(),
         },
         seekToMs / 1000,
         speed,
@@ -213,11 +314,13 @@ export default function Reader() {
       setChunkIdx(idx);
       saveProgress(docId, idx, seekToMs).catch(() => {});
     } catch (e: any) {
-      Alert.alert('Erro', e?.message || 'Falha ao carregar áudio');
+      Alert.alert('Não consegui tocar', semResposta(e)
+        ? 'Sem conexão, e este trecho não está baixado no iPhone.'
+        : fraseDoErro(e, 'O áudio deste trecho não carregou. Tente de novo.'));
     } finally {
       if (seq === playSeqRef.current) setIsLoadingAudio(false);
     }
-  }, [data, docId, speed, toc]);
+  }, [data, docId, speed, toc, capituloDe]);
 
   // Auto-advance: a tela REGISTRA como avançar; quem CHAMA é o playback
   // service (mobile/service.ts), que roda headless.
@@ -234,11 +337,23 @@ export default function Reader() {
     if (!data) return;
     definirAvanco(async () => {
       const nextIdx = soundChunkIdxRef.current + 1;
-      if (nextIdx > 0 && nextIdx < data.chunks.length) {
-        await playChunk(nextIdx, 0);
+      if (nextIdx <= 0) return;
+      if (nextIdx >= data.chunks.length) {
+        await pararSeFimDoCapitulo(true);   // fim do livro: o timer de capítulo desliga
+        return;
       }
+      // Timer «fim do capítulo»: o capítulo acabou → para AQUI, e o próximo
+      // play começa no capítulo seguinte (não repete o fim do anterior).
+      if (await pararSeFimDoCapitulo(capituloDe(nextIdx - 1) !== capituloDe(nextIdx))) {
+        soundChunkIdxRef.current = -1;
+        retomarMsRef.current = 0;
+        setChunkIdx(nextIdx);
+        saveProgress(docId, nextIdx, 0).catch(() => {});
+        return;
+      }
+      await playChunk(nextIdx, 0);
     });
-  }, [data, playChunk]);
+  }, [data, playChunk, capituloDe, docId]);
 
   // O progresso guardava a posição de PARTIDA do trecho, nunca a corrente:
   // quem ouvia 50s e fechava o app voltava ao início daquele trecho e reouvia
@@ -247,7 +362,9 @@ export default function Reader() {
     if (!isPlaying) return;
     const t = setInterval(async () => {
       const idx = soundChunkIdxRef.current;
-      if (idx < 0) return;
+      // Durante o podcast da IA o player toca OUTRO áudio: salvar agora
+      // gravaria a posição do podcast como se fosse a do livro.
+      if (idx < 0 || tocandoAvulso()) return;
       try {
         const p = await TrackPlayer.getProgress();
         await saveProgress(docId, idx, Math.round(p.position * 1000));
@@ -257,8 +374,11 @@ export default function Reader() {
   }, [isPlaying, docId]);
 
   const togglePlay = useCallback(async () => {
-    if (soundChunkIdxRef.current < 0) {
-      await playChunk(chunkIdx, 0);
+    if (soundChunkIdxRef.current < 0 || tocandoAvulso()) {
+      soundChunkIdxRef.current = -1;
+      const ms = retomarMsRef.current ?? 0;
+      retomarMsRef.current = null;
+      await playChunk(chunkIdx, ms);
       return;
     }
     if (isPlaying) await tpPause();
@@ -342,10 +462,140 @@ export default function Reader() {
     }
   }, [data, docId, pageWords, pageTimings, playChunk, isLoadingAudio]);
 
+  // ── Menu «Mais» ──────────────────────────────────────────────────────────
+  function fecharEDepois(fn: () => void) {
+    setMaisAberto(false);
+    setMarcAberto(false);
+    depoisDeFechar(fn);
+  }
+
+  const atualizarMarcadores = () => qc.invalidateQueries({ queryKey: ['marcadores', docId] });
+
+  function marcarAqui() {
+    fecharEDepois(() => {
+      const salvar = async (nota: string) => {
+        try { await criarMarcador(docId, chunkIdx, nota.trim()); atualizarMarcadores(); }
+        catch (e) { Alert.alert('Não marquei', fraseDoErro(e)); }
+      };
+      if (Platform.OS === 'ios') {
+        Alert.prompt('Marcar este trecho', 'Escreva uma nota, se quiser.', [
+          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Marcar', onPress: (nota?: string) => salvar(nota || '') },
+        ], 'plain-text');
+      } else {
+        salvar('');
+      }
+    });
+  }
+
+  function opcoesDoMarcador(m: Marcador) {
+    fecharEDepois(() => {
+      Alert.alert(`Página ${m.pagina}`, m.nota || m.trecho, [
+        { text: 'Ouvir daqui', onPress: () => { soundChunkIdxRef.current = -1; playChunk(m.chunk_index, 0); } },
+        ...(Platform.OS === 'ios' ? [{
+          text: m.nota ? 'Editar a nota' : 'Escrever uma nota',
+          onPress: () => depoisDeFechar(() => Alert.prompt('Nota', undefined, [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Salvar', onPress: async (nota?: string) => {
+              try { await editarMarcador(m.id, (nota || '').trim()); atualizarMarcadores(); }
+              catch (e) { Alert.alert('Não salvei', fraseDoErro(e)); }
+            } },
+          ], 'plain-text', m.nota)),
+        }] : []),
+        { text: 'Apagar', style: 'destructive' as const, onPress: async () => {
+          try { await apagarMarcador(m.id); atualizarMarcadores(); }
+          catch (e) { Alert.alert('Não apaguei', fraseDoErro(e)); }
+        } },
+        { text: 'Cancelar', style: 'cancel' as const },
+      ]);
+    });
+  }
+
+  function abrirIa() {
+    if (!data) return;
+    setMaisAberto(false);
+    const cap = capituloDe(chunkIdx);
+    const faixa = toc && cap >= 0 ? faixaDoCapitulo(toc, cap, data.document.total_pages) : null;
+    router.push({
+      pathname: '/ia/[id]',
+      params: {
+        id: docId,
+        titulo: data.document.title,
+        capitulo: faixa && toc ? toc[cap].title : '',
+        ini: faixa ? String(faixa[0]) : '',
+        fim: faixa ? String(faixa[1]) : '',
+      },
+    } as any);
+  }
+
+  function acrescentar() {
+    if (!data) return;
+    setMaisAberto(false);
+    router.push({ pathname: '/fotos', params: { docId, livro: data.document.title } } as any);
+  }
+
+  function baixar() {
+    if (!data) return;
+    if (baixandoAgora() === docId) {
+      setMaisAberto(false);
+      cancelarDownload();
+      return;
+    }
+    const faltam = data.chunks.length - (baixado && baixado.voz === voiceRef.current ? baixado.baixados : 0);
+    // ~0,5 MB por trecho: MP3 de 48 kbit/s e ~80 s de fala em 1.200 caracteres (estimativa).
+    const mb = Math.max(1, Math.round(faltam * 0.5));
+    fecharEDepois(() => Alert.alert(
+      'Ouvir sem internet',
+      `Baixar o áudio de ${faltam} ${faltam === 1 ? 'trecho' : 'trechos'} na voz atual — cerca de ${mb} MB. `
+        + 'Prefira o Wi‑Fi. Você pode parar quando quiser; o que baixou fica guardado.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Baixar', onPress: async () => {
+          setBaixando({ feitos: data.chunks.length - faltam, total: data.chunks.length });
+          const frase = await baixarLivro(data, voiceRef.current, toc);
+          Alert.alert('Ouvir sem internet', frase);
+        } },
+      ],
+    ));
+  }
+
+  function apagarDownload() {
+    fecharEDepois(() => Alert.alert('Apagar o download?', 'O livro continua na sua conta; só o áudio sai do iPhone.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Apagar', style: 'destructive', onPress: async () => {
+        await apagarBaixado(docId).catch(() => {});
+        setBaixado(null);
+      } },
+    ]));
+  }
+
+  function renomear() {
+    if (!data) return;
+    fecharEDepois(() => Alert.prompt('Renomear', undefined, async (novo?: string) => {
+      const t = (novo || '').trim();
+      if (!t || t === data.document.title) return;
+      try {
+        await renomearDocumento(docId, t);
+        qc.invalidateQueries({ queryKey: ['document', docId] });
+        qc.invalidateQueries({ queryKey: ['documents'] });
+      } catch (e) { Alert.alert('Não renomeei', fraseDoErro(e)); }
+    }, 'plain-text', data.document.title));
+  }
+
   if (isLoading || !data) {
     return (
       <View style={[styles.fill, styles.center]}>
-        <ActivityIndicator color={c.ink} />
+        {erroDoLivro ? (
+          <>
+            <Text style={styles.erroTitulo}>Não consegui abrir este livro</Text>
+            <Text style={styles.erroTexto}>
+              {semResposta(erroDoLivro) ? 'Sem conexão, e ele não está baixado no iPhone.' : fraseDoErro(erroDoLivro)}
+            </Text>
+            <Toque rotulo="Voltar para a biblioteca" onPress={() => router.back()} style={styles.erroBotao} alvoMinimo={false}>
+              <Text style={styles.erroBotaoTexto}>Voltar</Text>
+            </Toque>
+          </>
+        ) : <ActivityIndicator color={c.ink} />}
       </View>
     );
   }
@@ -353,15 +603,22 @@ export default function Reader() {
   const doc = data.document;
   const chunk = data.chunks[chunkIdx];
 
-  // Nome do capítulo via TOC (último item cuja página <= página atual)
+  // Nome do capítulo pelo trecho (src/lib/capitulo.ts)
   const currentPage = chunk?.page || 1;
-  const chapterName = (() => {
-    if (!toc?.length) return null;
-    for (let i = toc.length - 1; i >= 0; i--) {
-      if (toc[i].page <= currentPage) return toc[i].title;
-    }
-    return null;
-  })();
+  const capAtual = capituloDe(chunkIdx);
+  const chapterName = capAtual >= 0 && toc ? toc[capAtual].title : null;
+  const acrescentando = doc.status === 'acrescentando';
+  const rotuloDownload = baixando
+    ? `Baixando${baixando.total ? ` ${baixando.feitos} de ${baixando.total}` : ''} — toque para parar`
+    : baixado && baixado.baixados >= baixado.total && baixado.total > 0
+      ? 'Baixado no iPhone'
+      : baixado && baixado.baixados > 0
+        ? `Continuar o download (${baixado.baixados} de ${baixado.total})`
+        : 'Baixar para ouvir sem internet';
+  const avisoDownload = baixado && !baixando && baixado.voz !== voice
+    ? 'Baixado em outra voz — baixar de novo usa a atual'
+    : baixado && baixado.baixados >= baixado.total && baixado.total > 0 && !baixando
+      ? 'Toca mesmo sem rede' : undefined;
 
   // Tempo: prefere duração real do áudio carregado, depois server (DB), depois estimativa
   const AVG = 50000;
@@ -418,7 +675,27 @@ export default function Reader() {
         >
           <IconeLista ativo={!!toc?.length} />
         </Toque>
+
+        <Toque
+          rotulo="Mais opções"
+          dica="Marcadores, inteligência artificial, acrescentar páginas, baixar, renomear"
+          onPress={() => setMaisAberto(true)}
+          style={styles.navBotao}
+        >
+          <IconeMais />
+        </Toque>
       </View>
+
+      {semRede || acrescentando ? (
+        <View style={styles.faixa} accessibilityLiveRegion="polite">
+          {acrescentando && !semRede ? <ActivityIndicator size="small" color={c.slate} /> : null}
+          <Text style={styles.faixaTexto} numberOfLines={2}>
+            {semRede
+              ? 'Sem conexão — tocando o que está baixado no iPhone.'
+              : `${doc.status_detalhe || 'Acrescentando páginas'}. O livro segue aberto.`}
+          </Text>
+        </View>
+      ) : null}
 
       {/* Alternador de visao — controle segmentado, largura inteira.
           🚨 Antes os dois botoes tinham ~21pt de altura e 11pt de fonte. */}
@@ -499,6 +776,9 @@ export default function Reader() {
           onSkip10={skip10}
           onChapterPress={() => toc?.length && setTocOpen(true)}
           onSeekFraction={seekFraction}
+          timer={timer}
+          onTimer={ligarTimer}
+          temCapitulos={!!toc?.length}
           speed={speed}
           onSpeedChange={(s) => {
             setSpeed(s);
@@ -534,6 +814,54 @@ export default function Reader() {
           ))}
           {(!toc || !toc.length) ? (
             <Text style={styles.tocEmpty}>Este livro não tem índice</Text>
+          ) : null}
+        </ScrollView>
+      </Folha>
+
+      <Folha aberta={maisAberto} titulo={doc.title} aoFechar={() => setMaisAberto(false)}>
+        <ScrollView showsVerticalScrollIndicator={false}>
+          <LinhaFolha
+            texto="Marcadores e notas"
+            aviso={marcadores?.length ? `${marcadores.length} ${marcadores.length === 1 ? 'marcador' : 'marcadores'}` : 'Marque o trecho que está ouvindo'}
+            ativo={false}
+            onPress={() => { setMaisAberto(false); depoisDeFechar(() => setMarcAberto(true)); }}
+          />
+          <LinhaFolha texto="Resumo, perguntas e quiz" aviso="Inteligência artificial sobre este livro"
+            ativo={false} onPress={abrirIa} />
+          {doc.status === 'pronto' || !doc.status ? (
+            <LinhaFolha texto="Acrescentar páginas" aviso="Fotos das próximas páginas do livro físico"
+              ativo={false} onPress={acrescentar} />
+          ) : null}
+          <LinhaFolha texto={rotuloDownload} aviso={avisoDownload} ativo={false} onPress={baixar} />
+          {baixado && baixado.baixados > 0 && !baixando ? (
+            <LinhaFolha texto="Apagar o download" aviso="Libera espaço; o livro continua na conta"
+              ativo={false} onPress={apagarDownload} />
+          ) : null}
+          {Platform.OS === 'ios' && !semRede ? (
+            <LinhaFolha texto="Renomear" ativo={false} onPress={renomear} />
+          ) : null}
+        </ScrollView>
+      </Folha>
+
+      <Folha aberta={marcAberto} titulo="Marcadores e notas" aoFechar={() => setMarcAberto(false)}>
+        <ScrollView showsVerticalScrollIndicator={false}>
+          {!semRede ? (
+            <LinhaFolha texto="Marcar este trecho" aviso={`Página ${currentPage}`} ativo={false} onPress={marcarAqui} />
+          ) : null}
+          {(marcadores ?? []).map((m) => (
+            <LinhaFolha
+              key={m.id}
+              texto={m.nota || m.trecho}
+              aviso={m.nota ? `pág. ${m.pagina} · ${m.trecho}` : undefined}
+              direita={m.nota ? undefined : String(m.pagina)}
+              ativo={m.chunk_index === chunkIdx}
+              onPress={() => opcoesDoMarcador(m)}
+            />
+          ))}
+          {!marcadores?.length ? (
+            <Text style={styles.tocEmpty}>
+              {semRede ? 'Os marcadores aparecem quando a conexão voltar.' : 'Nenhum marcador ainda.'}
+            </Text>
           ) : null}
         </ScrollView>
       </Folha>
@@ -657,6 +985,15 @@ function Chevron() {
   );
 }
 
+function IconeMais() {
+  const c = useTema();
+  return (
+    <Svg width={22} height={22} viewBox="0 0 24 24" fill={c.ink}>
+      <Path d="M5 10.3a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Zm7 0a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Zm7 0a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Z" />
+    </Svg>
+  );
+}
+
 function IconeLista({ ativo }: { ativo: boolean }) {
   const c = useTema();
   const tom = ativo ? c.ink : c.mist;
@@ -730,4 +1067,20 @@ const criarEstilos = (c: Paleta) => StyleSheet.create({
 
   // TOC sheet
   tocEmpty: { ...tipo.chamada, color: c.slate, textAlign: 'center', paddingVertical: espaco.ar },
+
+  faixa: {
+    flexDirection: 'row', alignItems: 'center', gap: espaco.pequeno,
+    marginHorizontal: espaco.padrao, marginBottom: espaco.pequeno,
+    paddingHorizontal: espaco.medio, paddingVertical: espaco.pequeno,
+    backgroundColor: c.cloud, borderRadius: raio.pequeno,
+  },
+  faixaTexto: { ...tipo.nota, color: c.slate, flex: 1 },
+
+  erroTitulo: { ...tipo.destaque, color: c.ink, textAlign: 'center', paddingHorizontal: espaco.heroi },
+  erroTexto: { ...tipo.subtitulo, color: c.slate, textAlign: 'center', marginTop: espaco.pequeno, paddingHorizontal: espaco.heroi },
+  erroBotao: {
+    marginTop: espaco.padrao, minHeight: 44, paddingHorizontal: espaco.padrao,
+    borderRadius: raio.medio, backgroundColor: c.ink, alignItems: 'center', justifyContent: 'center',
+  },
+  erroBotaoTexto: { ...tipo.destaque, color: c.snow },
 });

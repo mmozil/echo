@@ -9,7 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import Constants from 'expo-constants';
 import Svg, { Path } from 'react-native-svg';
-import { getMe, getVoices, saveVoice, logout, type Voz } from '@/lib/api';
+import { getMe, getVoices, saveVoice, logout, vozesPorIdioma, type Voz } from '@/lib/api';
 import { tipo, espaco, raio, perigo, useTema, useAcento, type Paleta } from '@/lib/theme';
 import { Toque } from '@/components/Toque';
 
@@ -79,10 +79,18 @@ export default function Ajustes() {
         <Text style={estilos.explica}>
           Fica salva na conta — vale também no site.
         </Text>
-        <View style={estilos.cartao}>
-          {!vozes.length ? (
+        {/* Seis idiomas desde 21/12/2026: um cartão por idioma, o português primeiro. */}
+        {!vozes.length ? (
+          <View style={estilos.cartao}>
             <View style={estilos.carregando}><ActivityIndicator color={c.mist} /></View>
-          ) : vozes.map((v, i) => {
+          </View>
+        ) : vozesPorIdioma(vozes).map((g, gi) => (
+        <View key={g.idioma}>
+        {vozesPorIdioma(vozes).length > 1 ? (
+          <Text style={[estilos.explica, gi > 0 && { marginTop: espaco.padrao }]}>{g.idioma}</Text>
+        ) : null}
+        <View style={estilos.cartao}>
+          {g.vozes.map((v, i) => {
             const ativa = v.name === vozAtual;
             return (
               <Toque
@@ -97,7 +105,7 @@ export default function Ajustes() {
                   <Text style={[estilos.linhaRotulo, ativa && { color: ac, fontWeight: '700' }]}>
                     {v.label}
                   </Text>
-                  {(v as any).aviso ? <Text style={estilos.aviso}>{(v as any).aviso}</Text> : null}
+                  {v.aviso ? <Text style={estilos.aviso}>{v.aviso}</Text> : null}
                 </View>
                 {salvando === v.name ? <ActivityIndicator size="small" color={ac} />
                   : ativa ? (
@@ -110,6 +118,8 @@ export default function Ajustes() {
             );
           })}
         </View>
+        </View>
+        ))}
 
         {/* ── Aparencia ─────────────────────────────────────────────────── */}
         <Text style={estilos.secao}>APARÊNCIA</Text>

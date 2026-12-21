@@ -13,7 +13,7 @@
 //   · todo botao responde ao toque com mola, nao com opacidade.
 import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator, Dimensions, Modal, Pressable, StyleSheet, Text, View,
+  ActivityIndicator, Dimensions, Modal, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import Animated, {
   Extrapolation, interpolate, runOnJS, useAnimatedStyle, useSharedValue,
@@ -25,7 +25,9 @@ import { Image } from 'expo-image';
 import Svg, { Path } from 'react-native-svg';
 import { colors, tipo, espaco, acento } from '@/lib/theme';
 import { useMovimentoReduzido, anima } from '@/lib/movimento';
-import { Folha, LinhaFolha } from './Folha';
+import { Folha, LinhaFolha, GrupoFolha } from './Folha';
+import { vozesPorIdioma, type Voz as VozApi } from '@/lib/api';
+import type { Timer } from '@/lib/player';
 // 🚨 O player e' escuro: 7,28:1 com o tom original. Nao herdar o da folha.
 const ACENTO = acento.sobreEscuro;
 import { coverUrl } from '@/lib/api';
@@ -40,9 +42,32 @@ const MOLA = { damping: 18, stiffness: 220, mass: 0.6 } as const;
 // Mola do painel grande: percorre muito espaco, precisa de mais peso.
 const MOLA_PAINEL = { damping: 22, stiffness: 180, mass: 0.9 } as const;
 
-export const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
+// Até 4×, como a web. O player usa o ajuste de tempo «Voice» (vai a 32×).
+export const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
 
-export type Voz = { name: string; label: string; aviso?: string };
+// Timer para dormir: minutos, ou parar no fim do capítulo.
+export const TIMER_OPCOES: Array<{ valor: number | 'capitulo' | null; rotulo: string }> = [
+  { valor: null, rotulo: 'Desligado' },
+  { valor: 5, rotulo: '5 min' },
+  { valor: 10, rotulo: '10 min' },
+  { valor: 15, rotulo: '15 min' },
+  { valor: 30, rotulo: '30 min' },
+  { valor: 45, rotulo: '45 min' },
+  { valor: 60, rotulo: '1 hora' },
+  { valor: 'capitulo', rotulo: 'Fim do capítulo' },
+];
+
+export type Voz = VozApi;
+
+/** «12 min», «fim do cap.» ou null — o que a pílula e o painel mostram. */
+function rotuloDoTimer(t: Timer | undefined, agora: number): string | null {
+  if (!t) return null;
+  if (t.modo === 'capitulo') return 'Fim do cap.';
+  const min = Math.max(1, Math.ceil((t.ate - agora) / 60_000));
+  return `${min} min`;
+}
+
+const velocidadeLegivel = (v: number) => `${String(v).replace('.', ',')}×`;
 
 export function fmt(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -176,15 +201,29 @@ export function Player(p: {
   onChapterPress: () => void; onSeekFraction: (f: number) => void;
   speed: number; onSpeedChange: (s: number) => void;
   voice: string; voices: Voz[]; onVoiceChange: (v: string) => void;
+  timer?: Timer; onTimer: (op: number | 'capitulo' | null) => void;
+  /** Sem sumário não há «fim do capítulo» para esperar — a opção some. */
+  temCapitulos?: boolean;
 }) {
   const [semCapa, setSemCapa] = useState(false);
   const [folhaVoz, setFolhaVoz] = useState(false);
   const [folhaVel, setFolhaVel] = useState(false);
+  const [folhaTimer, setFolhaTimer] = useState(false);
   const [grandeAberto, setGrandeAberto] = useState(false);
 
+  // O tempo restante do timer anda sozinho: relógio de 15 s só enquanto há timer.
+  const [agora, setAgora] = useState(Date.now());
+  useEffect(() => {
+    if (p.timer?.modo !== 'minutos') return;
+    setAgora(Date.now());
+    const t = setInterval(() => setAgora(Date.now()), 15_000);
+    return () => clearInterval(t);
+  }, [p.timer]);
+  const rotuloTimer = rotuloDoTimer(p.timer, agora);
+
   const rotuloVoz = p.voices.find(v => v.name === p.voice)?.label
-    || p.voice.replace('pt-BR-', '').replace('Neural', '');
-  const rotuloVel = `${p.speed}×`;
+    || p.voice.replace(/^[a-z]{2}-[A-Z]{2}-/, '').replace('Neural', '');
+  const rotuloVel = velocidadeLegivel(p.speed);
 
   // Puxar a pilula para CIMA abre o player grande.
   const puxar = Gesture.Pan()
@@ -231,6 +270,7 @@ export function Player(p: {
               <Text numberOfLines={1} style={estilos.capitulo}>{p.chapter}</Text>
               <Text numberOfLines={1} style={estilos.meta}>
                 {fmt(p.elapsed)} · pág {p.page}/{p.totalPages} · {fmt(p.total)}
+                {rotuloTimer ? `  ☾ ${rotuloTimer}` : ''}
               </Text>
             </Pressable>
 
@@ -257,31 +297,62 @@ export function Player(p: {
         capa={capa}
         rotuloVoz={rotuloVoz}
         rotuloVel={rotuloVel}
+        rotuloTimer={rotuloTimer}
         abrirVoz={() => setFolhaVoz(true)}
         abrirVel={() => setFolhaVel(true)}
+        abrirTimer={() => setFolhaTimer(true)}
       />
 
+      {/* 18 vozes em 6 idiomas não cabem numa folha sem rolagem: grupos por idioma. */}
       <Folha aberta={folhaVoz} titulo="Voz" aoFechar={() => setFolhaVoz(false)}>
-        {p.voices.map(v => (
-          <LinhaFolha
-            key={v.name}
-            texto={v.label}
-            aviso={v.aviso}
-            ativo={p.voice === v.name}
-            onPress={() => { p.onVoiceChange(v.name); setFolhaVoz(false); }}
-          />
-        ))}
+        <ScrollView showsVerticalScrollIndicator={false}>
+          {vozesPorIdioma(p.voices).map(g => (
+            <View key={g.idioma}>
+              <GrupoFolha texto={g.idioma} />
+              {g.vozes.map(v => (
+                <LinhaFolha
+                  key={v.name}
+                  texto={v.label}
+                  aviso={[v.gender, v.aviso].filter(Boolean).join(' · ') || undefined}
+                  ativo={p.voice === v.name}
+                  onPress={() => { p.onVoiceChange(v.name); setFolhaVoz(false); }}
+                />
+              ))}
+            </View>
+          ))}
+        </ScrollView>
       </Folha>
 
       <Folha aberta={folhaVel} titulo="Velocidade" aoFechar={() => setFolhaVel(false)}>
-        {SPEED_OPTIONS.map(s => (
-          <LinhaFolha
-            key={s}
-            texto={`${s}×`}
-            ativo={p.speed === s}
-            onPress={() => { p.onSpeedChange(s); setFolhaVel(false); }}
-          />
-        ))}
+        <ScrollView showsVerticalScrollIndicator={false}>
+          {SPEED_OPTIONS.map(s => (
+            <LinhaFolha
+              key={s}
+              texto={velocidadeLegivel(s)}
+              ativo={p.speed === s}
+              onPress={() => { p.onSpeedChange(s); setFolhaVel(false); }}
+            />
+          ))}
+        </ScrollView>
+      </Folha>
+
+      <Folha aberta={folhaTimer} titulo="Timer para dormir" aoFechar={() => setFolhaTimer(false)}>
+        <ScrollView showsVerticalScrollIndicator={false}>
+          {TIMER_OPCOES.filter(o => o.valor !== 'capitulo' || p.temCapitulos !== false).map(o => {
+            const ativo = o.valor === null ? !p.timer
+              : o.valor === 'capitulo' ? p.timer?.modo === 'capitulo'
+              : p.timer?.modo === 'minutos' && p.timer.minutos === o.valor;
+            return (
+              <LinhaFolha
+                key={String(o.valor)}
+                texto={o.rotulo}
+                aviso={ativo && p.timer?.modo === 'minutos' && rotuloTimer ? `faltam ${rotuloTimer}` : undefined}
+                ativo={!!ativo}
+                onPress={() => { p.onTimer(o.valor); setFolhaTimer(false); }}
+              />
+            );
+          })}
+        </ScrollView>
       </Folha>
     </>
   );
@@ -364,6 +435,12 @@ function PlayerGrande(p: any) {
               accessibilityRole="button" accessibilityLabel={`Velocidade: ${p.rotuloVel}. Toque para trocar.`}>
               <Text style={estilos.grandePastilhaRotulo}>Velocidade</Text>
               <Text style={estilos.grandePastilhaValor}>{p.rotuloVel}</Text>
+            </Pressable>
+            <Pressable onPress={p.abrirTimer} style={estilos.grandePastilha}
+              accessibilityRole="button"
+              accessibilityLabel={`Timer para dormir: ${p.rotuloTimer ?? 'desligado'}. Toque para trocar.`}>
+              <Text style={estilos.grandePastilhaRotulo}>Timer</Text>
+              <Text numberOfLines={1} style={estilos.grandePastilhaValor}>{p.rotuloTimer ?? 'Desligado'}</Text>
             </Pressable>
           </View>
         </Animated.View>
@@ -478,8 +555,8 @@ const estilos = StyleSheet.create({
   pularGrande: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center' },
   pularNumGrande: { position: 'absolute', ...tipo.legenda, fontWeight: '700', color: 'rgba(255,255,255,0.92)', marginTop: 1 },
   tocarGrande: { width: 76, height: 76, borderRadius: 38, backgroundColor: 'white' },
-  grandeRodape: { flexDirection: 'row', gap: 12, marginTop: 'auto', marginBottom: 38 },
-  grandePastilha: { flex: 1, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 20, paddingVertical: 12, paddingHorizontal: 14 },
+  grandeRodape: { flexDirection: 'row', gap: 8, marginTop: 'auto', marginBottom: 38 },
+  grandePastilha: { flex: 1, minWidth: 0, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 20, paddingVertical: 12, paddingHorizontal: 12 },
   grandePastilhaRotulo: { ...tipo.legenda2, fontWeight: '600', color: 'rgba(255,255,255,0.45)', textTransform: 'uppercase', letterSpacing: 0.4 },
   grandePastilhaValor: { ...tipo.chamada, fontWeight: '600', color: 'white', marginTop: espaco.micro },
 });
